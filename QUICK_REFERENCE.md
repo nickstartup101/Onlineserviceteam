@@ -184,6 +184,10 @@ Locks: read all, write admin-only
 
 | Document | Use For |
 |---|---|
+| `BATCH_MANAGER_SUMMARY.md` | **[NEW]** Batch holiday duty manager overview |
+| `BATCH_MANAGER_UPGRADE_GUIDE.md` | **[NEW]** Technical implementation details |
+| `BATCH_QUICK_TEST.md` | **[NEW]** 5-minute end-to-end test scenario |
+| `DEPLOYMENT_CHECKLIST.md` | **[NEW]** Pre/post-deployment verification |
 | `README_FIREBASE_DEPLOYMENT.md` | Full overview & deployment checklist |
 | `IMPLEMENTATION_GUIDE.md` | Step-by-step setup & troubleshooting |
 | `FIREBASE_VALIDATION_CHECKLIST.md` | 50+ test cases & verification |
