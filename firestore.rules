@@ -1,0 +1,94 @@
+// ================= 🔥 FIRESTORE SECURITY RULES =================
+// 
+// IMPORTANT: This file should be deployed to Firebase Console:
+// 1. Go to: https://console.firebase.google.com/project/onlineteam-98ffe
+// 2. Navigate to: Firestore Database → Rules
+// 3. Copy this entire content and click "Publish"
+//
+// CURRENT MODE: DEVELOPMENT (allow all reads/writes)
+// TODO: Tighten these rules for production! See commented sections below.
+//
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ⚠️ DEVELOPMENT MODE: Allow all operations
+    // This is intentional for development/testing only
+    match /{document=**} {
+      allow read, write, delete: if true;
+    }
+
+    // ==================== PRODUCTION RULES (COMMENTED OUT) ====================
+    
+    /*
+    // Employees collection - Staff can read all, only Admin can write
+    match /employees/{userId} {
+      allow read: if request.auth != null;
+      allow write, delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+
+    // Groups collection - Staff can read all, only Admin can write
+    match /groups/{groupId} {
+      allow read: if request.auth != null;
+      allow write, delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+
+    // Schedules collection - Staff can read all, only Admin can write
+    match /schedules/{scheduleId} {
+      allow read: if request.auth != null;
+      allow write, delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+
+    // Leave requests - Users can read own requests, Admins can read all
+    match /leave_requests/{requestId} {
+      allow read: if request.auth != null && 
+                     (resource.data.created_by == request.auth.uid || 
+                      request.auth.token.role == 'SUPER_ADMIN');
+      allow write: if request.auth != null && 
+                      (request.auth.uid == request.resource.data.created_by || 
+                       request.auth.token.role == 'SUPER_ADMIN');
+      allow delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+
+    // Shift swaps - Users can read/write own requests, Admins can manage all
+    match /shift_swaps/{swapId} {
+      allow read: if request.auth != null && 
+                     (resource.data.requester == request.auth.uid ||
+                      resource.data.target == request.auth.uid ||
+                      request.auth.token.role == 'SUPER_ADMIN');
+      allow write: if request.auth != null && 
+                      (request.auth.uid == request.resource.data.requester || 
+                       request.auth.token.role == 'SUPER_ADMIN');
+      allow delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+
+    // Holiday locks - Only Admins
+    match /holiday_locks/{lockId} {
+      allow read: if request.auth != null;
+      allow write, delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+
+    // Knowledge library - Everyone can read
+    match /knowledge_library/{itemId} {
+      allow read: if request.auth != null;
+      allow write, delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+
+    // App metadata - Everyone can read
+    match /app_metadata/{document=**} {
+      allow read: if request.auth != null;
+      allow write, delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+
+    // Notifications - Users can read own, Admins can write to all
+    match /notifications/{notifId} {
+      allow read: if request.auth != null && 
+                     (resource.data.user_code == request.auth.token.user_code || 
+                      request.auth.token.role == 'SUPER_ADMIN');
+      allow write: if request.auth.token.role == 'SUPER_ADMIN';
+      allow delete: if request.auth.token.role == 'SUPER_ADMIN';
+    }
+    */
+  }
+}

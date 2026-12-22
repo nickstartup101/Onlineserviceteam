@@ -1203,7 +1203,23 @@
         </div>
     </div>
 
-    <!-- JS MODULES -->
+    <!-- ⭐ FIREBASE & FIRESTORE LIBRARIES (v10.8.0+) -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js"></script>
+    
+    <!-- JS MODULES - FIRESTORE & FEATURES FIRST -->
+    <script src="js/firebase-config.js"></script>
+    <script src="js/firebase-db-helpers.js"></script>
+    
+    <!-- Feature Modules -->
+    <script src="js/zoom-controller.js"></script>
+    <script src="js/leave-overlap-validator.js"></script>
+    <script src="js/group-merge-controller.js"></script>
+    <script src="js/schedule-generator.js"></script>
+    <script src="js/weekend-mapping.js"></script>
+    
+    <!-- Existing App Modules -->
     <script src="js/app.js"></script>
     <script src="js/notification.js"></script>
     <script src="js/auth.js"></script>
@@ -1213,7 +1229,8 @@
     <script src="js/employees.js"></script>
     <script src="js/profile.js"></script>
     <script src="js/library.js"></script>
-    <!-- Supabase JS Library -->
+    
+    <!-- Optional: Supabase Fallback (can be removed if migrating fully to Firebase) -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/supabase-config.js"></script>
 </body>
