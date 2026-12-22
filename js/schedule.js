@@ -1010,6 +1010,41 @@ async function executeBatchMonthGenerate() {
 
     if (firstGeneratedSheetId) window.activeSheetId = firstGeneratedSheetId;
 
+    // Auto-inject holiday duty assignments for newly created schedules
+    if (window.holidayDutyManager && window.holidayDutyManager.ready) {
+        try {
+            var injectionPromises = window.scheduleSheets.map(async function(sheet) {
+                if (sheet && sheet.data && sheet.monthKey) {
+                    var injectedCount = await window.holidayDutyManager.injectDutiesToSchedule(sheet, sheet.monthKey);
+                    if (injectedCount > 0) {
+                        console.log('✅ Injected ' + injectedCount + ' holiday duty assignments into ' + sheet.monthKey);
+                    }
+                }
+            });
+            await Promise.all(injectionPromises);
+        } catch (error) {
+            console.error('⚠️ Holiday duty injection error:', error);
+        }
+    }
+
+    // Apply weekend shift sync from next week
+    if (window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready) {
+        try {
+            var syncPromises = window.scheduleSheets.map(async function(sheet) {
+                if (sheet && sheet.data && sheet.monthKey) {
+                    var currentGroupId = window.selectedGroupId || 'main';
+                    var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, sheet.monthKey, currentGroupId);
+                    if (syncedCount > 0) {
+                        window.weekendShiftSyncManager.showSyncStatus();
+                    }
+                }
+            });
+            await Promise.all(syncPromises);
+        } catch (error) {
+            console.error('⚠️ Weekend shift sync error:', error);
+        }
+    }
+
     try {
         localStorage.setItem('ot_schedule_sheets', JSON.stringify(window.scheduleSheets));
         localStorage.setItem('ot_schedules_sheets', JSON.stringify(window.scheduleSheets));
@@ -1186,7 +1221,18 @@ async function handleSaveHolidayRange() {
     if (!window.specialHolidayRanges) window.specialHolidayRanges = [];
     window.specialHolidayRanges.push(newHol);
 
+    // Save holiday with duty assignments if available
+    if (window.holidayDutyManager) {
+        await window.holidayDutyManager.saveHolidayWithDuties(newHol);
+    }
+
     document.getElementById('holidayModal')?.classList.add('hidden');
+    
+    // Clear form inputs
+    document.getElementById('holidayTitleInput').value = '';
+    document.getElementById('holidayStartDateInput').value = '';
+    document.getElementById('holidayEndDateInput').value = '';
+    
     await renderScheduleTable({ skipSwapSync: true });
     showToast('ສຳເລັດ', 'ບັນທຶກວັນພັກພິເສດແລ້ວ', 'success');
 
@@ -1279,6 +1325,31 @@ async function renderScheduleTable(options) {
     tbody.innerHTML = '';
     var dayNamesLao = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
     var isAdmin = window.currentUser && window.currentUser.role === 'SUPER_ADMIN';
+
+    // Auto-inject holiday duty assignments if available
+    if (!opts.skipHolidayInjection && window.holidayDutyManager && window.holidayDutyManager.ready) {
+        try {
+            var injectedCount = await window.holidayDutyManager.injectDutiesToSchedule(sheet, mKey);
+            if (injectedCount > 0) {
+                console.log('✅ Injected ' + injectedCount + ' holiday duty assignments into ' + mKey);
+            }
+        } catch (error) {
+            console.error('⚠️ Holiday duty injection error:', error);
+        }
+    }
+
+    // Apply weekend shift sync from next week if available
+    if (!opts.skipWeekendSync && window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready) {
+        try {
+            var currentGroupId = window.selectedGroupId || 'main';
+            var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, mKey, currentGroupId);
+            if (syncedCount > 0) {
+                window.weekendShiftSyncManager.showSyncStatus();
+            }
+        } catch (error) {
+            console.error('⚠️ Weekend shift sync error:', error);
+        }
+    }
 
     var prevHeaderType = null;
 

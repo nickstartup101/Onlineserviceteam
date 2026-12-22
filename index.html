@@ -1042,6 +1042,35 @@
                         <input type="date" id="holidayStartDateInput" class="w-full border border-slate-200 rounded-xl p-2.5 outline-none bg-white"/>
                         <input type="date" id="holidayEndDateInput" class="w-full border border-slate-200 rounded-xl p-2.5 outline-none bg-white"/>
                     </div>
+
+                    <!-- Holiday Duty Assignment Section -->
+                    <div id="holidayDutySection" class="bg-green-50 p-4 rounded-2xl border-2 border-green-200 space-y-3 mt-4">
+                        <div class="flex items-center gap-2 pb-2 border-b border-green-200">
+                            <span class="material-symbols-outlined text-lg text-green-700">people</span>
+                            <p class="font-bold text-slate-800 text-xs">ປະຈຳການລ່ວງໜ້າ (Employee & Shift Duty Assignments)</p>
+                        </div>
+
+                        <!-- Duty Assignment Row Selector -->
+                        <div class="space-y-2">
+                            <label class="block text-xs font-semibold text-slate-600">ເລືອກວັນ ແລະ ກະ</label>
+                            <div class="grid grid-cols-3 gap-2">
+                                <input type="date" id="dutyDateInput" class="border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-green-500 bg-white"/>
+                                <select id="dutyShiftSelect" class="border border-slate-200 rounded-lg p-2 text-xs outline-none focus:ring-2 focus:ring-green-500 bg-white">
+                                    <option value="">-- ເລືອກກະ --</option>
+                                    <option value="shift1">ກະ 1 (08:00-16:00)</option>
+                                    <option value="shift2">ກະ 2 (12:00-20:00)</option>
+                                    <option value="shift3">ກະ 3 (20:00-08:00)</option>
+                                </select>
+                                <button type="button" onclick="holidayDutyManager.showEmployeeSelector()" class="px-3 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-bold text-xs cursor-pointer transition">
+                                    <span class="material-symbols-outlined text-sm inline-block">add</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Duty Assignment List -->
+                        <div id="dutyAssignmentsList" class="space-y-2 max-h-40 overflow-y-auto bg-white rounded-lg p-2 border border-green-100"></div>
+                    </div>
+
                     <div class="flex justify-end"><button type="button" onclick="handleSaveHolidayRange()" class="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-bold cursor-pointer flex items-center gap-1"><span class="material-symbols-outlined text-sm">bookmark</span> ບັນທຶກວັນພັກ</button></div>
                 </div>
                 <div id="activeHolidaysListContainer" class="space-y-2"></div>
@@ -1218,6 +1247,8 @@
     <script src="js/group-merge-controller.js"></script>
     <script src="js/schedule-generator.js"></script>
     <script src="js/weekend-mapping.js"></script>
+    <script src="js/holiday-duty-manager.js"></script>
+    <script src="js/weekend-shift-sync.js"></script>
     
     <!-- Existing App Modules -->
     <script src="js/app.js"></script>
