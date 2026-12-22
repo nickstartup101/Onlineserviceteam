@@ -37,8 +37,9 @@ class ScheduleZoomController {
             return;
         }
         
+        // Create zoom controls INSIDE the schedule container, not in body
         const controlsHtml = `
-            <div id="zoomControlsBar" class="fixed top-20 right-6 z-50 bg-white rounded-2xl shadow-lg border border-slate-200 p-3 flex items-center gap-2 font-lao">
+            <div id="zoomControlsBar" class="absolute top-4 right-6 z-40 bg-white rounded-2xl shadow-lg border border-slate-200 p-3 flex items-center gap-2 font-lao">
                 <!-- Zoom Out Button -->
                 <button id="zoomOutBtn" type="button" title="ຊາກໃຫ້ນ້ອຍ (Ctrl+Minus)" class="p-2 hover:bg-slate-100 rounded-lg text-slate-600 transition cursor-pointer active:scale-95">
                     <span class="material-symbols-outlined text-xl">zoom_out</span>
@@ -61,13 +62,20 @@ class ScheduleZoomController {
             </div>
         `;
         
-        // Insert controls at the beginning of body
-        document.body.insertAdjacentHTML('afterbegin', controlsHtml);
+        // Insert controls INSIDE the schedule container wrapper (position relative)
+        if (!this.container.style.position || this.container.style.position === 'static') {
+            this.container.style.position = 'relative';
+        }
+        this.container.insertAdjacentHTML('afterbegin', controlsHtml);
         
         // Add event listeners to buttons
-        document.getElementById('zoomOutBtn').addEventListener('click', () => this.zoomOut());
-        document.getElementById('zoomInBtn').addEventListener('click', () => this.zoomIn());
-        document.getElementById('zoomResetBtn').addEventListener('click', () => this.resetZoom());
+        const zoomOutBtn = document.getElementById('zoomOutBtn');
+        const zoomInBtn = document.getElementById('zoomInBtn');
+        const zoomResetBtn = document.getElementById('zoomResetBtn');
+        
+        if (zoomOutBtn) zoomOutBtn.addEventListener('click', () => this.zoomOut());
+        if (zoomInBtn) zoomInBtn.addEventListener('click', () => this.zoomIn());
+        if (zoomResetBtn) zoomResetBtn.addEventListener('click', () => this.resetZoom());
     }
     
     attachEventListeners() {
@@ -143,6 +151,14 @@ class ScheduleZoomController {
         
         // Log zoom level
         console.log(`🔍 Schedule zoom: ${percentage}%`);
+    }
+    
+    // Reset zoom when container becomes visible (e.g., tab switched)
+    resetZoomOnViewOpen() {
+        // Check if container is visible
+        if (this.container && this.container.offsetParent !== null) {
+            this.resetZoom();
+        }
     }
     
     // Touch pinch zoom methods

@@ -108,6 +108,35 @@ class ScheduleGeneratorController {
                         </button>
                     </div>
                     
+                    <!-- Holiday Injection into Monthly Schedule -->
+                    <div class="pt-3 mt-3 border-t border-green-200 space-y-3">
+                        <div class="flex items-center gap-2 pb-2">
+                            <span class="material-symbols-outlined text-base text-green-600">event_note</span>
+                            <label class="flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+                                <input type="checkbox" id="holidayInjectToggle" class="rounded h-4 w-4 text-green-600 focus:ring-green-600">
+                                <span>ແຊກເຂົ້າວັນພັກລົງໃນຕາຕະລາງເດືອນ (Inject into Monthly Schedule)</span>
+                            </label>
+                        </div>
+                        
+                        <div id="holidayInjectContainer" style="display:none;" class="space-y-2">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-600 mb-1.5">ເລືອກເດືອນ ແລະ ກຸ່ມ</label>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <select id="injectMonthSelect" class="border border-slate-200 rounded-lg p-2 text-xs bg-slate-50 focus:ring-2 focus:ring-green-500 outline-none focus:bg-white">
+                                        <option value="">-- ເລືອກເດືອນ --</option>
+                                    </select>
+                                    <select id="injectGroupSelect" class="border border-slate-200 rounded-lg p-2 text-xs bg-slate-50 focus:ring-2 focus:ring-green-500 outline-none focus:bg-white">
+                                        <option value="">-- ເລືອກກຸ່ມ --</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <button id="injectHolidayBtn" type="button" onclick="scheduleGeneratorController.injectHolidaysToSchedule()" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition cursor-pointer active:scale-95">
+                                <span class="material-symbols-outlined text-sm inline-block mr-1">publish</span>
+                                ແຊກວັນພັກລົງໃນຕາຕະລາງ
+                            </button>
+                        </div>
+                    </div>
+                    
                     <!-- Locked Holidays List -->
                     <div id="lockedHolidaysList" class="mt-3 p-3 bg-green-50 rounded-xl border border-green-200 max-h-32 overflow-y-auto" style="display:none;">
                         <h4 class="font-bold text-xs mb-2">ລາຍການວັນພັກທີ່ລ໊ອກໄວ້:</h4>
@@ -214,8 +243,135 @@ class ScheduleGeneratorController {
             `).join('');
             
             container.innerHTML = html;
+            
+            // Setup holiday injection UI
+            this.setupHolidayInjectionUI(groups);
         } catch (error) {
             console.error("❌ Error loading holiday dates:", error);
+        }
+    }
+    
+    setupHolidayInjectionUI(groups) {
+        const toggle = document.getElementById('holidayInjectToggle');
+        const container = document.getElementById('holidayInjectContainer');
+        const monthSelect = document.getElementById('injectMonthSelect');
+        const groupSelect = document.getElementById('injectGroupSelect');
+        
+        if (!toggle || !container) return;
+        
+        // Populate month select (current month + next 11 months)
+        const today = new Date();
+        for (let i = 0; i < 12; i++) {
+            const d = new Date(today.getFullYear(), today.getMonth() + i, 1);
+            const monthStr = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+            const monthLabel = d.toLocaleDateString('lo-LA', { year: 'numeric', month: 'long' });
+            const option = document.createElement('option');
+            option.value = monthStr;
+            option.textContent = monthLabel;
+            monthSelect.appendChild(option);
+        }
+        
+        // Populate group select
+        groups.forEach(grp => {
+            const option = document.createElement('option');
+            option.value = grp.id;
+            option.textContent = grp.name + ` (${(grp.members || []).length} ຄົນ)`;
+            groupSelect.appendChild(option);
+        });
+        
+        // Toggle injection UI visibility
+        toggle.addEventListener('change', function() {
+            container.style.display = this.checked ? 'block' : 'none';
+        });
+    }
+    
+    async injectHolidaysToSchedule() {
+        const monthKey = document.getElementById('injectMonthSelect')?.value;
+        const groupId = document.getElementById('injectGroupSelect')?.value;
+        
+        if (!monthKey || !groupId) {
+            if (window.showToast) {
+                window.showToast("⚠️ ແຈ້ງເຕືອນ", "ກະລຸນາເລືອກເດືອນ ແລະ ກຸ່ມ", 'warning');
+            }
+            return;
+        }
+        
+        try {
+            const btn = document.getElementById('injectHolidayBtn');
+            btn.innerHTML = '<span class="material-symbols-outlined text-sm inline-block mr-1 animate-spin">refresh</span>ກຳລັງແຊກ...';
+            btn.disabled = true;
+            
+            // Get locked holidays
+            const holidays = await firebaseDB.queryDocuments('holiday_locks', 
+                { field: 'locked', value: true }
+            );
+            
+            if (holidays.length === 0) {
+                throw new Error("ບໍ່ມີວັນພັກທີ່ລ໊ອກໂຕະ");
+            }
+            
+            // Get schedule sheet
+            const sheet = await firebaseDB.getDocument('schedules', groupId + '_' + monthKey);
+            if (!sheet) {
+                throw new Error("ບໍ່ພົບຕາຕະລາງປະຈຳການ");
+            }
+            
+            // Inject holiday markers into schedule
+            let injectedCount = 0;
+            holidays.forEach(holiday => {
+                const startDate = new Date(holiday.start_date);
+                const endDate = new Date(holiday.end_date);
+                
+                for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
+                    const dateStr = d.toISOString().split('T')[0];
+                    if (dateStr.startsWith(monthKey)) {
+                        if (!sheet.data) sheet.data = {};
+                        if (!sheet.data[dateStr]) sheet.data[dateStr] = { shift1: [], shift2: [], shift3: [] };
+                        
+                        // Mark as holiday (add holiday metadata)
+                        sheet.data[dateStr]._is_holiday = true;
+                        sheet.data[dateStr]._holiday_name = holiday.name_lao || 'ວັນພັກ';
+                        
+                        // Apply locked assignments if any
+                        (holiday.locked_staff || []).forEach(staff => {
+                            const shift = holiday.assigned_shift || 'OFF';
+                            if (shift !== 'OFF') {
+                                sheet.data[dateStr][shift] = sheet.data[dateStr][shift] || [];
+                                if (!sheet.data[dateStr][shift].includes(staff)) {
+                                    sheet.data[dateStr][shift].push(staff);
+                                }
+                            }
+                        });
+                        
+                        injectedCount++;
+                    }
+                }
+            });
+            
+            // Save updated schedule
+            await firebaseDB.setDocument('schedules', sheet.id, sheet);
+            
+            if (window.showToast) {
+                window.showToast("✅ ສຳເລັດ", "ແຊກວັນພັກ " + injectedCount + " ມື້ ລົງໃນຕາຕະລາງ", 'success');
+            }
+            
+            // Refresh schedule view if visible
+            if (typeof window.loadScheduleTab === 'function') {
+                window.loadScheduleTab(monthKey);
+            }
+            
+            btn.innerHTML = '<span class="material-symbols-outlined text-sm inline-block mr-1">publish</span>ແຊກວັນພັກລົງໃນຕາຕະລາງ';
+            btn.disabled = false;
+        } catch (error) {
+            console.error("❌ Holiday injection error:", error);
+            if (window.showToast) {
+                window.showToast("❌ ຜິດພາດ", error.message || "ບໍ່ສາມາດແຊກວັນພັກໄດ້", 'error');
+            }
+            const btn = document.getElementById('injectHolidayBtn');
+            if (btn) {
+                btn.innerHTML = '<span class="material-symbols-outlined text-sm inline-block mr-1">publish</span>ແຊກວັນພັກລົງໃນຕາຕະລາງ';
+                btn.disabled = false;
+            }
         }
     }
     

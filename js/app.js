@@ -270,9 +270,59 @@ window.switchTab = switchTab;
 function toggleMobileDrawer() {
     var drawer = document.getElementById('mobileDrawer');
     if (!drawer) return;
-    drawer.classList.toggle('-translate-x-full');
+    var isOpen = drawer.classList.contains('-translate-x-full');
+    
+    if (isOpen) {
+        // Opening drawer
+        drawer.classList.remove('-translate-x-full');
+        setupDrawerBackdrop();
+    } else {
+        // Closing drawer
+        drawer.classList.add('-translate-x-full');
+        removeDrawerBackdrop();
+    }
 }
+
+function setupDrawerBackdrop() {
+    // Check if backdrop already exists
+    if (document.getElementById('mobileDrawerBackdrop')) {
+        return;
+    }
+    
+    var backdrop = document.createElement('div');
+    backdrop.id = 'mobileDrawerBackdrop';
+    backdrop.className = 'fixed inset-0 bg-black/40 z-40 md:hidden';
+    backdrop.style.pointerEvents = 'auto';
+    
+    backdrop.addEventListener('click', function(e) {
+        if (e.target === backdrop) {
+            toggleMobileDrawer();
+        }
+    });
+    
+    document.body.appendChild(backdrop);
+}
+
+function removeDrawerBackdrop() {
+    var backdrop = document.getElementById('mobileDrawerBackdrop');
+    if (backdrop) {
+        backdrop.remove();
+    }
+}
+
+// Close drawer on Escape key
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') {
+        var drawer = document.getElementById('mobileDrawer');
+        if (drawer && !drawer.classList.contains('-translate-x-full')) {
+            toggleMobileDrawer();
+        }
+    }
+});
+
 window.toggleMobileDrawer = toggleMobileDrawer;
+window.setupDrawerBackdrop = setupDrawerBackdrop;
+window.removeDrawerBackdrop = removeDrawerBackdrop;
 
 function getActiveSheet() {
     if (typeof window.getActiveSheet === 'function' && window.getActiveSheet !== getActiveSheet) {

@@ -547,6 +547,16 @@ function openSwapChainInspectorModal(dateStr) {
     swapsToday.forEach(function(s, idx) {
         var pFrom = s.fromName || s.from_name;
         var pTo = s.toName || s.to_name;
+        var originalFromShift = s.fromShift || s.from_shift || 'ກະເດີມ';
+        var originalToShift = s.toShift || s.to_shift || 'ກະເດີມ';
+        
+        // After swap: who goes where
+        var afterSwapSummary = '<div class="mt-2 p-2 bg-emerald-50 border border-emerald-200 rounded-lg text-[10px] leading-relaxed text-emerald-800 font-semibold">' +
+            '<span class="inline-block mb-1">ຫຼັງປ່ຽນກະ (ຜົນລັບ):</span><br/>' +
+            '• <strong>' + pFrom + '</strong> → ' + originalToShift + '<br/>' +
+            '• <strong>' + pTo + '</strong> → ' + originalFromShift +
+        '</div>';
+        
         timelineHtml += '<div class="flex items-start gap-3 relative">' +
                             '<div class="w-6 h-6 rounded-full bg-slate-800 text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5 z-10">' + (idx + 1) + '</div>' +
                             '<div class="flex-1 bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs">' +
@@ -561,8 +571,9 @@ function openSwapChainInspectorModal(dateStr) {
                                     '</span>' +
                                 '</div>' +
                                 '<p class="text-slate-600 text-[11px] leading-relaxed">' +
-                                    '• <strong>' + pFrom + '</strong> ສະລັບກະກັບ <strong>' + pTo + '</strong> (' + (s.fromShift || s.from_shift || 'ກະເດີມ') + ' ↔ ' + (s.toShift || s.to_shift || 'ກະເດີມ') + ')' +
+                                    '• <strong>' + pFrom + '</strong> ສະລັບກະກັບ <strong>' + pTo + '</strong> (' + originalFromShift + ' ↔ ' + originalToShift + ')' +
                                 '</p>' +
+                                afterSwapSummary +
                                 (s.reason ? '<p class="text-slate-400 text-[10px] mt-1 italic">ໝາຍເຫດ: "' + s.reason + '"</p>' : '') +
                             '</div>' +
                         '</div>';
