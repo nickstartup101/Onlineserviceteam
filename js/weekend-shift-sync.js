@@ -197,11 +197,11 @@ class WeekendShiftSyncManager {
             fill(shift, (monday[shift] || []).concat(leaderPool), true, 1);
         });
         ['shift3', 'shift2', 'shift1'].forEach(shift => {
-            fill(shift, monday[shift] || [], false, shift === 'shift1' ? 1 : 2);
+            const targetStaff = shift === 'shift1' || (shift === 'shift3' && dayOfWeek === 6) ? 1 : 2;
+            fill(shift, monday[shift] || [], false, targetStaff);
             result[shift] = Array.from(result[shift], name => name || '');
             const leaders = result[shift].filter(name => name && isLeader(name)).length;
             const staff = result[shift].filter(name => name && !isLeader(name)).length;
-            const targetStaff = shift === 'shift1' ? 1 : 2;
             const key = `quota:${sheet.id || ''}:${date}:${shift}`;
             if (leaders !== 1 || staff !== targetStaff) {
                 this.warnMissing(key, `Weekend Sync: ${date} ${shift} requires 1 leader and ${targetStaff} staff; locks or available staff prevent the quota`);

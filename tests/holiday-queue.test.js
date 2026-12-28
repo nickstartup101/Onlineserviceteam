@@ -213,13 +213,16 @@ test('weekends meet quotas from Monday pools and retain fixed and manual slots',
         for (const shift of ['shift1', 'shift2', 'shift3']) {
             const names = day[shift].filter(Boolean);
             assert.equal(names.filter(name => /^L[1-4]$/.test(name)).length, 1);
-            assert.equal(names.filter(name => !/^L[1-4]$/.test(name)).length, shift === 'shift1' ? 1 : 2);
+            const targetStaff = shift === 'shift1' || (shift === 'shift3' && day === sat) ? 1 : 2;
+            assert.equal(names.filter(name => !/^L[1-4]$/.test(name)).length, targetStaff);
         }
-        assert.ok(day.shift3.includes('ສຸລິຍະສັກ'));
-        assert.ok(day.shift3.includes('ສີຊົມພູ'));
+        assert.ok(day.shift3.filter(name => !/^L[1-4]$/.test(name))
+            .every(name => sheet.data['2027-01-04'].shift3.includes(name)));
         const all = [...day.shift1, ...day.shift2, ...day.shift3].filter(Boolean);
         assert.equal(new Set(all).size, all.length);
     }
+    assert.ok(sun.shift3.includes('ສຸລິຍະສັກ'));
+    assert.ok(sun.shift3.includes('ສີຊົມພູ'));
     assert.equal(sat.shift2[0], 'L2');
     assert.equal(sat.shift1[0], 'ສົນທະຍາ');
     assert.equal(sun.shift1[0], 'ບຸນຮັກ');
@@ -268,13 +271,19 @@ test('weekend selection rotates eligible leaders and staff fairly across the mon
         assert.equal(new Set(names).size, names.length);
         for (const shift of ['shift1', 'shift2', 'shift3']) {
             assert.equal(day[shift].filter(name => /^L/.test(name)).length, 1);
-            assert.equal(day[shift].filter(name => name && !/^L/.test(name)).length, shift === 'shift1' ? 1 : 2);
+            const isSaturday = ['02', '09', '16', '23'].includes(date);
+            const targetStaff = shift === 'shift1' || (shift === 'shift3' && isSaturday) ? 1 : 2;
+            assert.equal(day[shift].filter(name => name && !/^L/.test(name)).length, targetStaff);
         }
         names.forEach(name => { counts[name] = (counts[name] || 0) + 1; });
     }
     for (const name of ['L1', 'L2', 'L3', 'L4']) assert.equal(counts[name], 6);
-    for (const name of ['T1', 'T2', 'T3', 'T4', 'N1', 'N2', 'N3', 'N4']) assert.equal(counts[name], 4);
+    for (const name of ['T1', 'T2', 'T3', 'T4']) assert.equal(counts[name], 4);
+    for (const name of ['N1', 'N2', 'N3', 'N4']) assert.equal(counts[name], 3);
     for (const name of ['D1', 'D2', 'D3', 'D4']) assert.equal(counts[name], 2);
+    const firstSaturday = sheet.data['2027-01-02'].shift3.filter(name => /^N/.test(name));
+    const firstSunday = sheet.data['2027-01-03'].shift3.filter(name => /^N/.test(name));
+    assert.ok(firstSaturday.every(name => !firstSunday.includes(name)));
     const once = JSON.stringify(sheet.data);
     await manager.syncWeekendShifts(sheet, '2027-01', 'main', { '2027-01-30': true, '2027-01-31': true });
     assert.equal(JSON.stringify(sheet.data), once);
@@ -332,7 +341,24 @@ test('unlocked staff on leave are not selected, while locked staff remain', () =
     assert.equal(sheet.data['2027-01-02'].shift2[0], 'Locked');
     assert.ok(!sheet.data['2027-01-02'].shift3.includes('N1'));
     assert.ok(sheet.data['2027-01-02'].shift3.includes('N2'));
-    assert.ok(sheet.data['2027-01-02'].shift3.includes('N3'));
+    assert.ok(!sheet.data['2027-01-02'].shift3.includes('N3'));
+});
+
+test('Saturday Shift 3 retains fixed and manual staff above the reduced quota', () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    const warnings = [];
+    ctx.console = { warn: message => warnings.push(message), error: console.error, log() {} };
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    ctx.window.fixedShiftsConfig = [{ nameLao: 'N1', fixedShift: 'shift3' }];
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    const sheet = { id: 'locked-saturday', data: {
+        '2027-01-02': { shift1: [], shift2: [], shift3: ['L3', 'N1', 'N2'],
+            _manual_locks: { shift3: { 0: true, 2: true } } }
+    } };
+    const monday = { shift1: ['L1', 'D1'], shift2: ['L2', 'T1', 'T2'], shift3: ['L3', 'N1', 'N2'] };
+    manager.alignWeekendDay(sheet, '2027-01-02', monday, 6);
+    assert.deepEqual(Array.from(sheet.data['2027-01-02'].shift3), ['L3', 'N1', 'N2']);
+    assert.ok(warnings.some(message => message.includes('2027-01-02 shift3 requires 1 leader and 1 staff')));
 });
 
 test('conflicting locks remain unchanged even when they exceed a quota', async () => {
