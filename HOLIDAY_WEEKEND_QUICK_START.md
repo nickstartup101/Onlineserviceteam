@@ -20,8 +20,13 @@ leaders from Monday or the configured roster.
 Shift 1 targets one leader and one technical staff member, preserving the
 generator's technical capacity. Selection rotates using weekend counts within
 the month, including holiday assignments, and avoids consecutive-day repeats
-when counts are equal. Unlocked staff on leave are not selected.
+when counts are equal. For Shift 3 technicians, nights in the preceding
+Monday-Friday, the preceding Saturday, and locked next-Monday nights are
+penalized before balance counts. If the Monday pool is too small, a repeat
+can still be necessary to fill the quota. Unlocked staff on leave are not selected.
 Fixed and manually edited cells take precedence; if locks or available staff
 prevent a quota, the existing locks are retained and a warning is logged.
 New manual cell edits are saved as protected slots in the schedule data.
 The separate seven-person rotation is left unchanged.
+Identical overlapping syncs share one run; missing next-month warnings are
+emitted once per month and group during the session.

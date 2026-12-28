@@ -1014,7 +1014,11 @@ async function executeBatchMonthGenerate() {
     if (window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready &&
         window.holidayDutyManager && window.holidayDutyManager.ready) {
         try {
-            var syncPromises = window.scheduleSheets.map(async function(sheet) {
+            var sheetsToSync = window.scheduleSheets.slice().sort(function(a, b) {
+                return String(a && a.monthKey || '').localeCompare(String(b && b.monthKey || ''));
+            });
+            var totalSynced = 0;
+            for (var sheet of sheetsToSync) {
                 if (sheet && sheet.data && sheet.monthKey) {
                     var currentGroupId = window.selectedGroupId || 'main';
                     var holidayProjection = { data: {} };
@@ -1028,12 +1032,10 @@ async function executeBatchMonthGenerate() {
                     });
                     var protectedDates = await window.holidayDutyManager.injectDutiesToSchedule(holidayProjection, sheet.monthKey);
                     var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, sheet.monthKey, currentGroupId, protectedDates, holidayProjection.data);
-                    if (syncedCount > 0) {
-                        window.weekendShiftSyncManager.showSyncStatus();
-                    }
+                    totalSynced += syncedCount;
                 }
-            });
-            await Promise.all(syncPromises);
+            }
+            if (totalSynced > 0) window.weekendShiftSyncManager.showSyncStatus();
         } catch (error) {
             console.error('⚠️ Weekend shift sync error:', error);
         }
@@ -1355,7 +1357,7 @@ async function renderScheduleTable(options) {
         try {
             var currentGroupId = window.selectedGroupId || 'main';
             var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, mKey, currentGroupId, protectedDates, holidaySheet.data);
-            if (syncedCount > 0) window.weekendShiftSyncManager.showSyncStatus();
+            if (syncedCount > 0) window.weekendShiftSyncManager.showSyncStatus(sheet, mKey, currentGroupId);
         } catch (error) {
             console.error('⚠️ Weekend shift sync error:', error);
         }

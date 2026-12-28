@@ -289,6 +289,248 @@ test('weekend selection rotates eligible leaders and staff fairly across the mon
     assert.equal(JSON.stringify(sheet.data), once);
 });
 
+test('night cooldown prioritizes alternatives to weekday, holiday and locked Monday duties', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.console = { warn() {}, error: console.error, log() {} };
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'cooldown', monthKey: '2027-01', data: {
+        '2027-01-09': { shift1: [], shift2: [], shift3: ['P3'] },
+        '2027-01-10': { shift1: [], shift2: [], shift3: ['P3'] },
+        '2027-01-11': { shift1: [], shift2: [], shift3: ['P1'] },
+        '2027-01-14': { shift1: [], shift2: [], shift3: [] },
+        '2027-01-18': { shift1: ['L1', 'D1', 'D2'], shift2: ['L2', 'T1', 'T2'],
+            shift3: ['L3', 'P1', 'P2', 'P6', 'P3', 'P4', 'P5'],
+            _manual_locks: { shift3: { 2: true } } }
+    } };
+    const protectedDates = { '2027-01-02': true, '2027-01-03': true, '2027-01-09': true,
+        '2027-01-10': true, '2027-01-14': true };
+    const protectedDays = { '2027-01-14': { shift1: [], shift2: [], shift3: ['P6'] } };
+    const monday = JSON.stringify(sheet.data['2027-01-18']);
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', protectedDates, protectedDays);
+    const saturday = sheet.data['2027-01-16'].shift3.filter(name => /^P/.test(name));
+    const sunday = sheet.data['2027-01-17'].shift3.filter(name => /^P/.test(name));
+    assert.equal(saturday.length, 1);
+    assert.equal(sunday.length, 2);
+    assert.ok([...saturday, ...sunday].every(name => ['P3', 'P4', 'P5'].includes(name)));
+    assert.ok(!sunday.includes(saturday[0]));
+    assert.equal(JSON.stringify(sheet.data['2027-01-18']), monday);
+    const once = JSON.stringify(sheet.data);
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', protectedDates, protectedDays);
+    assert.equal(JSON.stringify(sheet.data), once);
+});
+
+test('night cooldown reads preceding weekday holiday duties across the month boundary', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.console = { warn() {}, error: console.error, log() {} };
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    ctx.window.holidayDutyManager = { ready: true, async injectDutiesToSchedule(projection, month) {
+        if (month === '2026-12') projection.data['2026-12-30'] = { shift3: ['P2'] };
+        return {};
+    } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const previous = { id: 'dec', monthKey: '2026-12', data: {
+        '2026-12-28': { shift1: [], shift2: [], shift3: ['P1'] }
+    } };
+    const sheet = { id: 'jan', monthKey: '2027-01', data: {
+        '2027-01-04': { shift1: ['L1', 'D1'], shift2: ['L2', 'T1', 'T2'],
+            shift3: ['L3', 'P1', 'P2', 'P3', 'P4'] }
+    } };
+    ctx.window.scheduleSheets = [previous, sheet];
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    assert.deepEqual(Array.from(sheet.data['2027-01-02'].shift3).filter(name => /^P/.test(name)), ['P3']);
+    assert.deepEqual(Array.from(previous.data['2026-12-28'].shift3), ['P1']);
+    assert.equal(previous.data['2026-12-30'], undefined);
+});
+
+test('night cooldown reads locked next-Monday shifts across the month boundary', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.console = { warn() {}, error: console.error, log() {} };
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'jan', monthKey: '2027-01', data: {
+        '2027-01-25': { shift1: [], shift2: [], shift3: ['P1'] }
+    } };
+    const next = { id: 'feb', monthKey: '2027-02', data: {
+        '2027-02-01': { shift1: ['L1', 'D1'], shift2: ['L2', 'T1', 'T2'],
+            shift3: ['L3', 'P1', 'P2', 'P3', 'P4', 'P5'],
+            _manual_locks: { shift3: { 2: true } } }
+    } };
+    ctx.window.scheduleSheets = [sheet, next];
+    const skipEarlier = Object.fromEntries(['02', '03', '09', '10', '16', '17', '23', '24']
+        .map(date => [`2027-01-${date}`, true]));
+    const before = JSON.stringify(next.data);
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', skipEarlier);
+    const saturday = sheet.data['2027-01-30'].shift3.filter(name => /^P/.test(name));
+    const sunday = sheet.data['2027-01-31'].shift3.filter(name => /^P/.test(name));
+    assert.deepEqual(Array.from(saturday), ['P3']);
+    assert.deepEqual(Array.from(sunday), ['P4', 'P5']);
+    assert.equal(JSON.stringify(next.data), before);
+});
+
+test('night cooldown preserves locked weekend duties and fills an unavoidable shortage', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.console = { warn() {}, error: console.error, log() {} };
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'shortage', monthKey: '2027-01', data: {
+        '2027-01-09': { shift1: [], shift2: [], shift3: ['P1'], _manual_locks: { shift3: { 0: true } } },
+        '2027-01-04': { shift1: [], shift2: [], shift3: ['P1', 'P2'] },
+        '2027-01-11': { shift1: ['L1', 'D1'], shift2: ['L2', 'T1', 'T2'],
+            shift3: ['L3', 'P1', 'P2'], _manual_locks: { shift3: { 1: true } } }
+    } };
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', { '2027-01-02': true, '2027-01-03': true });
+    assert.equal(sheet.data['2027-01-09'].shift3[0], 'P1');
+    assert.deepEqual(Array.from(sheet.data['2027-01-10'].shift3).filter(name => /^P/.test(name)).sort(), ['P1', 'P2']);
+    assert.equal(sheet.data['2027-01-11'].shift3[1], 'P1');
+});
+
+test('overlapping syncs share a run, while changed input is processed afterward', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    const messages = [];
+    let toasts = 0;
+    ctx.console = { warn() {}, error: console.error, log: message => messages.push(message) };
+    ctx.window.showToast = () => { toasts++; };
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    let release, started;
+    const waiting = new Promise(resolve => { release = resolve; });
+    const entered = new Promise(resolve => { started = resolve; });
+    ctx.firebaseDB = { async getDocument(collection, id) {
+        if (id === 'main_2026-12') { started(); await waiting; }
+        return null;
+    } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const originalRun = manager.runWeekendSync.bind(manager);
+    let runs = 0;
+    manager.runWeekendSync = (...args) => { runs++; return originalRun(...args); };
+    const sheet = { id: 'concurrent', monthKey: '2027-01', data: {
+        '2027-01-04': { shift1: ['L1', 'D1'], shift2: ['L2', 'T1', 'T2'],
+            shift3: ['L3', 'P1', 'P2', 'P3'] }
+    } };
+    const originalData = JSON.stringify(sheet.data);
+    const first = manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    await entered;
+    const same = manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    release();
+    const results = await Promise.all([first, same]);
+    assert.ok(results[0] > 0);
+    assert.equal(results[1], 0);
+    assert.equal(runs, 1);
+    manager.showSyncStatus(sheet, '2027-01', 'main');
+    assert.equal(toasts, 1);
+    assert.equal(messages.filter(message => message.includes('weekend days synced')).length, 1);
+    sheet.data = JSON.parse(originalData);
+    assert.ok(await manager.syncWeekendShifts(sheet, '2027-01', 'main') > 0);
+    manager.showSyncStatus(sheet, '2027-01', 'main');
+    assert.equal(toasts, 1);
+    assert.equal(messages.filter(message => message.includes('weekend days synced')).length, 1);
+
+    let releaseChanged, enteredChanged;
+    const waitingChanged = new Promise(resolve => { releaseChanged = resolve; });
+    const startedChanged = new Promise(resolve => { enteredChanged = resolve; });
+    ctx.firebaseDB.getDocument = async (collection, id) => {
+        if (id === 'main_2026-12') { enteredChanged(); await waitingChanged; }
+        return null;
+    };
+    const pending = manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    await startedChanged;
+    sheet.data['2027-01-04'].shift3.push('P4');
+    const changed = manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    releaseChanged();
+    await Promise.all([pending, changed]);
+    assert.equal(runs, 4);
+});
+
+test('missing next-month warnings remain deduplicated after a schedule appears and disappears', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    const warnings = [];
+    ctx.console = { warn: message => warnings.push(message), error: console.error, log() {} };
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'jan', monthKey: '2027-01', data: {} };
+    const skipEarlier = Object.fromEntries(['02', '03', '09', '10', '16', '17', '23', '24']
+        .map(date => [`2027-01-${date}`, true]));
+    ctx.window.scheduleSheets = [sheet];
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', skipEarlier);
+    const next = { id: 'feb', monthKey: '2027-02', data: {
+        '2027-02-01': { shift1: [], shift2: [], shift3: [] }
+    } };
+    ctx.window.scheduleSheets.push(next);
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', skipEarlier);
+    ctx.window.scheduleSheets.pop();
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', skipEarlier);
+    assert.equal(warnings.filter(message => message.includes('main_2027-02')).length, 1);
+});
+
+test('a failed overlapping sync releases the in-flight guard for retry', async () => {
+    const ctx = contextFor(['weekend-shift-sync.js']);
+    ctx.console = { warn() {}, error: console.error, log() {} };
+    let fail = true;
+    ctx.firebaseDB = { async getDocument() {
+        if (fail) throw new Error('offline');
+        return null;
+    } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'retry', monthKey: '2027-01', data: {
+        '2027-01-04': { shift1: [], shift2: [], shift3: [] }
+    } };
+    const results = await Promise.allSettled([
+        manager.syncWeekendShifts(sheet, '2027-01', 'main'),
+        manager.syncWeekendShifts(sheet, '2027-01', 'main')
+    ]);
+    assert.ok(results.every(result => result.status === 'rejected' && result.reason.message === 'offline'));
+    fail = false;
+    await assert.doesNotReject(manager.syncWeekendShifts(sheet, '2027-01', 'main'));
+});
+
+test('batch generation syncs months in order and reports one summary', async () => {
+    const elements = {
+        batchStartMonth: { value: '2027-01' }, batchMonthCount: { value: '2' },
+        batchTargetGroupSelect: { value: 'GRP_MAIN_17' },
+        batchMonthModal: { classList: { add() {} } }
+    };
+    const ctx = contextFor(['schedule.js'], elements);
+    ctx.window.scheduleSheets = [{ id: 'march', monthKey: '2027-03', data: {} }];
+    ctx.fetchScheduleSwapsFromCloud = async () => {};
+    ctx.getPermanentStaffList = () => [];
+    ctx.findPreviousMonthSheet = () => null;
+    ctx.extractZigzagConfigFromSheet = () => null;
+    ctx.getActiveSheet = () => null;
+    ctx.generateMonthDataZigzag = () => ({});
+    ctx.syncScheduleToSupabase = () => {};
+    ctx.renderSheetDropdown = () => {};
+    ctx.renderScheduleTable = async () => {};
+    ctx.showToast = () => {};
+    ctx.window.holidayDutyManager = { ready: true, async injectDutiesToSchedule() { return {}; } };
+    const order = [];
+    let active = 0, summaries = 0;
+    ctx.window.weekendShiftSyncManager = {
+        ready: true,
+        async syncWeekendShifts(sheet) {
+            assert.equal(active++, 0);
+            await Promise.resolve();
+            order.push(sheet.monthKey);
+            active--;
+            return 1;
+        },
+        showSyncStatus() { summaries++; }
+    };
+    await ctx.window.executeBatchMonthGenerate();
+    assert.deepEqual(order, ['2027-01', '2027-02', '2027-03']);
+    assert.equal(summaries, 1);
+});
+
 test('holiday assignments count towards rotation without changing the holiday', async () => {
     const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
     ctx.window.users = ['L1', 'L2', 'L3', 'L4'].map(nameLao => ({ nameLao, isLeader: true }));
