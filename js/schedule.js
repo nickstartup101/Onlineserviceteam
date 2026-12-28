@@ -1010,30 +1010,17 @@ async function executeBatchMonthGenerate() {
 
     if (firstGeneratedSheetId) window.activeSheetId = firstGeneratedSheetId;
 
-    // Auto-inject holiday duty assignments for newly created schedules
-    if (window.holidayDutyManager && window.holidayDutyManager.ready) {
-        try {
-            var injectionPromises = window.scheduleSheets.map(async function(sheet) {
-                if (sheet && sheet.data && sheet.monthKey) {
-                    var injectedCount = await window.holidayDutyManager.injectDutiesToSchedule(sheet, sheet.monthKey);
-                    if (injectedCount > 0) {
-                        console.log('✅ Injected ' + injectedCount + ' holiday duty assignments into ' + sheet.monthKey);
-                    }
-                }
-            });
-            await Promise.all(injectionPromises);
-        } catch (error) {
-            console.error('⚠️ Holiday duty injection error:', error);
-        }
-    }
-
     // Apply weekend shift sync from next week
     if (window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready) {
         try {
             var syncPromises = window.scheduleSheets.map(async function(sheet) {
                 if (sheet && sheet.data && sheet.monthKey) {
                     var currentGroupId = window.selectedGroupId || 'main';
-                    var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, sheet.monthKey, currentGroupId);
+                    var protectedDates = {};
+                    if (window.holidayDutyManager && window.holidayDutyManager.ready) {
+                        protectedDates = await window.holidayDutyManager.injectDutiesToSchedule({ data: {} }, sheet.monthKey);
+                    }
+                    var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, sheet.monthKey, currentGroupId, protectedDates);
                     if (syncedCount > 0) {
                         window.weekendShiftSyncManager.showSyncStatus();
                     }
@@ -1247,6 +1234,7 @@ async function handleSaveHolidayRange() {
 // ⭐ 9. RENDER ຕາຕະລາງໃຫຍ່ (ດຶງສະເພາະ Supabase ຕົວຈິງ 100%)
 async function renderScheduleTable(options) {
     var opts = options || {};
+    var renderId = window._scheduleRenderId = (window._scheduleRenderId || 0) + 1;
 
     var sheet = getActiveSheet();
 
@@ -1326,30 +1314,45 @@ async function renderScheduleTable(options) {
     var dayNamesLao = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
     var isAdmin = window.currentUser && window.currentUser.role === 'SUPER_ADMIN';
 
-    // Auto-inject holiday duty assignments if available
+    // Project holiday assignments onto a copy, never onto manually edited or fixed shifts.
+    var holidaySheet = { data: {} };
+    Object.keys(scheduleData).forEach(function(key) {
+        var day = scheduleData[key];
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || !day) return;
+        holidaySheet.data[key] = Object.assign({}, day);
+        ['shift1', 'shift2', 'shift3'].forEach(function(shift) {
+            holidaySheet.data[key][shift] = Array.isArray(day[shift]) ? day[shift].slice() : [];
+        });
+    });
+    var holidayNames = {};
     if (!opts.skipHolidayInjection && window.holidayDutyManager && window.holidayDutyManager.ready) {
         try {
-            var injectedCount = await window.holidayDutyManager.injectDutiesToSchedule(sheet, mKey);
-            if (injectedCount > 0) {
-                console.log('✅ Injected ' + injectedCount + ' holiday duty assignments into ' + mKey);
-            }
+            holidayNames = await window.holidayDutyManager.injectDutiesToSchedule(holidaySheet, mKey);
         } catch (error) {
-            console.error('⚠️ Holiday duty injection error:', error);
+            console.error('Holiday loading error:', error);
+            if (window.showToast) window.showToast('ຜິດພາດ', 'ບໍ່ສາມາດໂຫຼດວັນພັກ: ' + error.message, 'error');
         }
     }
 
-    // Apply weekend shift sync from next week if available
+    var protectedDates = Object.assign({}, holidayNames);
+    for (var dayNumber = 1; dayNumber <= daysCount; dayNumber++) {
+        var dateKey = mKey + '-' + String(dayNumber).padStart(2, '0');
+        if (isDateInHolidayRange(dateKey) || (scheduleData[dateKey] && scheduleData[dateKey]._is_holiday)) protectedDates[dateKey] = true;
+    }
+
     if (!opts.skipWeekendSync && window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready) {
         try {
             var currentGroupId = window.selectedGroupId || 'main';
-            var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, mKey, currentGroupId);
-            if (syncedCount > 0) {
-                window.weekendShiftSyncManager.showSyncStatus();
-            }
+            var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, mKey, currentGroupId, protectedDates);
+            if (syncedCount > 0) window.weekendShiftSyncManager.showSyncStatus();
         } catch (error) {
             console.error('⚠️ Weekend shift sync error:', error);
         }
+        Object.keys(scheduleData).forEach(function(key) {
+            if (!protectedDates[key] && /^\d{4}-\d{2}-\d{2}$/.test(key)) holidaySheet.data[key] = scheduleData[key];
+        });
     }
+    if (renderId !== window._scheduleRenderId) return;
 
     var prevHeaderType = null;
 
@@ -1358,9 +1361,10 @@ async function renderScheduleTable(options) {
         var mNum = month < 10 ? '0' + month : '' + month;
         var dStr = year + '-' + mNum + '-' + dayNum;
         var dayOfWeek = dayNamesLao[new Date(year, month - 1, i).getDay()];
-        var dayData = scheduleData[dStr] || { isWeekend: false, shift1: [], shift2: [], shift3: [] };
+        var dayData = holidaySheet.data[dStr] || { isWeekend: false, shift1: [], shift2: [], shift3: [] };
+        var originalDay = scheduleData[dStr] || {};
 
-        var isHol = isDateInHolidayRange(dStr);
+        var isHol = isDateInHolidayRange(dStr) || Boolean(holidayNames[dStr]) || Boolean(dayData._is_holiday);
         var isWeekendOrHol = (dayOfWeek === 'SAT' || dayOfWeek === 'SUN' || isHol || dayData.isWeekend);
 
         var currentHeaderType = isWeekendOrHol ? 'HOLIDAY' : 'REGULAR';
@@ -1389,6 +1393,25 @@ async function renderScheduleTable(options) {
         }
         prevHeaderType = currentHeaderType;
 
+        if (isHol) {
+            var names = (holidayNames[dStr] || []).slice();
+            (window.specialHolidayRanges || []).forEach(function(holiday) {
+                if (!holiday) return;
+                var start = holiday.start_date || holiday.start;
+                var end = holiday.end_date || holiday.end || start;
+                var name = holiday.title || holiday.name_lao || holiday.name;
+                if (start && end && dStr >= start && dStr <= end && name && names.indexOf(name) === -1) names.push(name);
+            });
+            if (dayData._holiday_name && names.indexOf(dayData._holiday_name) === -1) names.push(dayData._holiday_name);
+            var escapedNames = names.map(function(name) {
+                return String(name).replace(/[&<>"']/g, function(char) {
+                    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
+                });
+            });
+            tbody.innerHTML += '<tr class="bg-red-50 text-brand-red font-bold"><td colspan="5" class="p-1 text-center text-xs">ວັນພັກ' +
+                (escapedNames.length ? ' ' + escapedNames.join(', ') : '') + ' (' + dStr + ')</td></tr>';
+        }
+
         var s1Rows = isWeekendOrHol ? 1 : 2;
         var s1Cols = isWeekendOrHol ? 3 : 4;
 
@@ -1401,9 +1424,9 @@ async function renderScheduleTable(options) {
         tbody.innerHTML += '<tr class="' + (isWeekendOrHol ? 'bg-slate-50' : 'bg-white') + '">' +
             '<td class="font-bold text-center text-xs whitespace-nowrap px-1" style="width: 90px; min-width: 90px;">' + i + '/' + mNum + '/' + year + '</td>' +
             '<td class="font-bold text-center text-xs ' + (isWeekendOrHol ? 'text-brand-red' : '') + '" style="width: 50px; min-width: 50px;">' + dayOfWeek + '</td>' +
-            '<td class="p-0">' + renderPixelExcelGrid(dStr, 'shift1', dayData.shift1 || [], s1Rows, s1Cols, isAdmin, sheet.id) + '</td>' +
-            '<td class="p-0">' + renderPixelExcelGrid(dStr, 'shift2', dayData.shift2 || [], s2Rows, s2Cols, isAdmin, sheet.id) + '</td>' +
-            '<td class="p-0">' + renderPixelExcelGrid(dStr, 'shift3', dayData.shift3 || [], s3Rows, s3Cols, isAdmin, sheet.id) + '</td>' +
+            '<td class="p-0">' + renderPixelExcelGrid(dStr, 'shift1', dayData.shift1 || [], s1Rows, s1Cols, isAdmin, sheet.id, (originalDay.shift1 || []).length) + '</td>' +
+            '<td class="p-0">' + renderPixelExcelGrid(dStr, 'shift2', dayData.shift2 || [], s2Rows, s2Cols, isAdmin, sheet.id, (originalDay.shift2 || []).length) + '</td>' +
+            '<td class="p-0">' + renderPixelExcelGrid(dStr, 'shift3', dayData.shift3 || [], s3Rows, s3Cols, isAdmin, sheet.id, (originalDay.shift3 || []).length) + '</td>' +
         '</tr>';
     }
 }
@@ -1541,21 +1564,28 @@ async function handleCellDrop(event, targetDate, targetShift, targetIndex) {
     }
 }
 
-function renderPixelExcelGrid(date, shift, list, rows, cols, isAdmin, sheetId) {
+function renderPixelExcelGrid(date, shift, list, rows, cols, isAdmin, sheetId, originalLength) {
     cols = Math.max(cols, 1); rows = Math.max(rows, 1);
-    var html = '<div class="grid w-full h-full" style="grid-template-columns: repeat(' + cols + ', minmax(0, 1fr)); grid-template-rows: repeat(' + rows + ', minmax(0, 1fr)); height: 48px;">';
+    rows = Math.max(rows, Math.ceil(list.length / cols));
+    var html = '<div class="grid w-full h-full" style="grid-template-columns: repeat(' + cols + ', minmax(0, 1fr)); grid-template-rows: repeat(' + rows + ', minmax(0, 1fr)); min-height: 48px;">';
     var total = rows * cols;
+    var escapeHtml = function(value) {
+        return String(value).replace(/[&<>"']/g, function(char) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
+        });
+    };
 
     for (var idx = 0; idx < total; idx++) {
         var name = list[idx] || '';
         var isLeader = (window.users || []).find(function(u) { return u && u.nameLao && isSchedNameMatch(u.nameLao, name) && u.isLeader; });
-        var cleanName = (name || '').replace(/'/g, "\\'");
-        var clickHandler = isAdmin ? 'onclick="openCellModal(\'' + date + '\', \'' + shift + '\', ' + idx + ', \'' + cleanName + '\')"' : '';
+        var cleanName = escapeHtml(String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r/g, '\\r').replace(/\n/g, '\\n'));
+        var editable = isAdmin && !(originalLength !== undefined && idx >= originalLength && name);
+        var clickHandler = editable ? 'onclick="openCellModal(\'' + date + '\', \'' + shift + '\', ' + idx + ', \'' + cleanName + '\')"' : '';
 
-        var dragAttrs = (isAdmin && name) ?
+        var dragAttrs = (editable && name) ?
             ' draggable="true" ondragstart="handleCellDragStart(event, \'' + date + '\', \'' + shift + '\', ' + idx + ', \'' + cleanName + '\')" ondragend="handleCellDragEnd(event)"' : '';
 
-        var dropAttrs = isAdmin ?
+        var dropAttrs = editable ?
             ' ondragover="handleCellDragOver(event)" ondragleave="handleCellDragLeave(event)" ondrop="handleCellDrop(event, \'' + date + '\', \'' + shift + '\', ' + idx + ')"' : '';
 
         var isSwapped = (window.swapHistory || []).some(function(sw) {
@@ -1599,9 +1629,9 @@ function renderPixelExcelGrid(date, shift, list, rows, cols, isAdmin, sheetId) {
             badgesHtml += '<span class="no-print ml-1 px-1 py-0.2 rounded text-[8px] font-bold bg-rose-100 text-rose-600 shrink-0 no-underline pointer-events-none">ພັກ</span>';
         }
 
-        html += '<div class="grid-cell-box ' + borderR + ' ' + borderB + ' ' + cellBg + ' flex items-center justify-center px-1 text-center transition-all select-none ' + (isAdmin ? 'editable cursor-grab active:cursor-grabbing' : '') + '" ' + clickHandler + dragAttrs + dropAttrs + ' title="' + (name ? 'ກົດແກ້ໄຂ ຫຼື ລາກຊື່ນີ້ໄປສະຫຼັບກະອື່ນ' : 'ຊ່ອງວ່າງ (ລາກຊື່ອື່ນມາໃສ່ໄດ້)') + '">' +
+        html += '<div class="grid-cell-box ' + borderR + ' ' + borderB + ' ' + cellBg + ' flex items-center justify-center px-1 text-center transition-all select-none ' + (editable ? 'editable cursor-grab active:cursor-grabbing' : '') + '" ' + clickHandler + dragAttrs + dropAttrs + ' title="' + (name ? 'ກົດແກ້ໄຂ ຫຼື ລາກຊື່ນີ້ໄປສະຫຼັບກະອື່ນ' : 'ຊ່ອງວ່າງ (ລາກຊື່ອື່ນມາໃສ່ໄດ້)') + '">' +
             '<span class="inline-flex items-center justify-center pointer-events-none ' + textClass + '">' +
-                '<span>' + name + '</span>' +
+                '<span>' + escapeHtml(name) + '</span>' +
                 badgesHtml +
             '</span>' +
         '</div>';

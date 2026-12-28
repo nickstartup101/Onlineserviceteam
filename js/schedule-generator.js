@@ -84,11 +84,11 @@ class ScheduleGeneratorController {
                     <div class="grid grid-cols-2 gap-4">
                         <div>
                             <label class="block text-xs font-semibold text-slate-600 mb-1.5">ເລືອກວັນເລີ່ມຕົ້ນວັນພັກ</label>
-                            <input type="date" id="holidayStartDateInput" class="w-full border border-slate-200 rounded-xl p-2.5 text-xs focus:ring-2 focus:ring-green-500 outline-none bg-slate-50 focus:bg-white transition" />
+                            <input type="date" id="generatorHolidayStartDateInput" class="w-full border border-slate-200 rounded-xl p-2.5 text-xs focus:ring-2 focus:ring-green-500 outline-none bg-slate-50 focus:bg-white transition" />
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-slate-600 mb-1.5">ເລືອກວັນສິ້ນສຸດວັນພັກ</label>
-                            <input type="date" id="holidayEndDateInput" class="w-full border border-slate-200 rounded-xl p-2.5 text-xs focus:ring-2 focus:ring-green-500 outline-none bg-slate-50 focus:bg-white transition" />
+                            <input type="date" id="generatorHolidayEndDateInput" class="w-full border border-slate-200 rounded-xl p-2.5 text-xs focus:ring-2 focus:ring-green-500 outline-none bg-slate-50 focus:bg-white transition" />
                         </div>
                     </div>
                     
@@ -492,8 +492,8 @@ class ScheduleGeneratorController {
     }
     
     async lockHolidayAssignments() {
-        const startDate = document.getElementById('holidayStartDateInput')?.value;
-        const endDate = document.getElementById('holidayEndDateInput')?.value;
+        const startDate = document.getElementById('generatorHolidayStartDateInput')?.value;
+        const endDate = document.getElementById('generatorHolidayEndDateInput')?.value;
         
         if (!startDate || !endDate) {
             if (window.showToast) {

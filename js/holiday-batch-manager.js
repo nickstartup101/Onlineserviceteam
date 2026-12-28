@@ -1,414 +1,173 @@
-// ================= 🗓️ HOLIDAY BATCH DUTY ASSIGNMENT MANAGER =================
-// Manages batch holiday creation and duty assignments with multi-date/multi-shift/multi-employee support
+// ================= HOLIDAY QUEUE AND DUTY ASSIGNMENTS =================
 
 class HolidayBatchManager {
     constructor() {
         this.db = null;
-        this.ready = false;
-        this.holidayQueue = []; // Array of holiday objects
-        this.dutyAssignmentQueue = []; // Array of duty assignment objects
-        this.stagedQueue = []; // Combined staged queue for preview
-        this.allEmployees = [];
-        this.shiftLeaders = [];
+        this.holidayQueue = [];
+        this.saving = false;
         this.init();
     }
 
     async init() {
         try {
             this.db = await waitForFirestore();
-            this.ready = true;
-            await this.loadEmployees();
-            this.setupEventListeners();
-            console.log("✅ Holiday Batch Manager initialized");
         } catch (error) {
-            console.error("❌ Holiday Batch Manager init error:", error);
+            console.error("Holiday Batch Manager init error:", error);
         }
     }
 
-    async loadEmployees() {
-        try {
-            this.allEmployees = (window.users || []).filter(u => u && u.role !== 'SUPER_ADMIN');
-            this.shiftLeaders = this.allEmployees.filter(u => 
-                u.nameLao && (u.nameLao.includes('ຫົວໜ້າ') || u.position === 'shift_leader')
-            );
-            this.renderEmployeeList();
-        } catch (error) {
-            console.error("❌ Error loading employees:", error);
-        }
-    }
-
-    setupEventListeners() {
-        // Select all employees
-        const selectAllToggle = document.getElementById('batchSelectAllEmployeesToggle');
-        if (selectAllToggle) {
-            selectAllToggle.addEventListener('change', (e) => {
-                const checkboxes = document.querySelectorAll('#batchEmployeeListContainer .batchEmployeeCheckbox');
-                checkboxes.forEach(cb => cb.checked = e.target.checked);
-            });
-        }
-
-        // Filter shift leaders
-        const filterLeadersToggle = document.getElementById('batchFilterShiftLeadersToggle');
-        if (filterLeadersToggle) {
-            filterLeadersToggle.addEventListener('change', (e) => {
-                this.renderEmployeeList(e.target.checked ? 'leaders' : 'all');
-            });
-        }
-
-        // Date range toggle
-        const dateRangeToggle = document.getElementById('batchDateRangeToggle');
-        if (dateRangeToggle) {
-            dateRangeToggle.addEventListener('change', (e) => {
-                const toInput = document.getElementById('batchDateToInput');
-                if (toInput) {
-                    toInput.disabled = !e.target.checked;
-                    if (!e.target.checked) toInput.value = '';
-                }
-            });
-        }
-    }
-
-    renderEmployeeList(filter = 'all') {
-        const container = document.getElementById('batchEmployeeListContainer');
-        if (!container) return;
-
-        const employees = filter === 'leaders' ? this.shiftLeaders : this.allEmployees;
-        
-        const html = employees.map(emp => `
-            <label class="flex items-center gap-2 cursor-pointer p-1.5 hover:bg-green-50 rounded">
-                <input type="checkbox" class="batchEmployeeCheckbox h-4 w-4 text-green-600 rounded" value="${emp.nameLao}"/>
-                <span class="text-xs font-semibold text-slate-700">${emp.nameLao}</span>
-            </label>
-        `).join('');
-
-        container.innerHTML = html || '<p class="text-xs text-slate-400 italic p-2">ບໍ່ມີພະນັກງານ</p>';
+    escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[char]);
     }
 
     addHolidayToQueue() {
-        const title = document.getElementById('holidayTitleInput')?.value.trim();
-        const startDate = document.getElementById('holidayStartDateInput')?.value;
-        const endDate = document.getElementById('holidayEndDateInput')?.value;
-
-        if (!title || !startDate || !endDate) {
-            if (window.showToast) {
-                window.showToast("⚠️ ແຈ້ງເຕືອນ", "ກະລຸນາກອກຂໍ້ມູນວັນພັກໃຫ້ຄົບ", 'warning');
-            }
+        const title = document.getElementById('holidayTitleInput').value.trim();
+        const startDate = document.getElementById('holidayStartDateInput').value;
+        const endDate = document.getElementById('holidayEndDateInput').value;
+        if (!title || !startDate || !endDate || endDate < startDate) {
+            window.showToast("⚠️ ແຈ້ງເຕືອນ", "ກະລຸນາກອກຊື່ ແລະ ຊ່ວງວັນພັກໃຫ້ຖືກຕ້ອງ", 'warning');
             return;
         }
 
-        // Add to holiday queue
         this.holidayQueue.push({
-            id: `holiday_${startDate}_${Date.now()}`,
-            title: title,
-            start_date: startDate,
-            end_date: endDate,
-            locked: true,
-            created_at: new Date().toISOString()
+            title, start_date: startDate, end_date: endDate,
+            created_at: new Date().toISOString(), assignments: [], collapsed: false
         });
-
-        // Clear inputs
         document.getElementById('holidayTitleInput').value = '';
         document.getElementById('holidayStartDateInput').value = '';
         document.getElementById('holidayEndDateInput').value = '';
-
-        this.updateStagedQueue();
-
-        if (window.showToast) {
-            window.showToast("✅ ເພີ່ມໃນຄິວ", `ວັນພັກ "${title}" ເພີ່ມໃນຄິວແລ້ວ`, 'success');
-        }
+        this.renderStagedQueue();
     }
 
-    addBatchAssignments() {
-        const dateFrom = document.getElementById('batchDateFromInput')?.value;
-        const dateTo = document.getElementById('batchDateToInput')?.value;
-        const isRange = document.getElementById('batchDateRangeToggle')?.checked;
-        
-        const selectedShifts = Array.from(document.querySelectorAll('.batchShiftCheckbox:checked')).map(cb => cb.value);
-        const selectedEmployees = Array.from(document.querySelectorAll('.batchEmployeeCheckbox:checked')).map(cb => cb.value);
-
-        if (!dateFrom || !selectedShifts.length || !selectedEmployees.length) {
-            if (window.showToast) {
-                window.showToast("⚠️ ແຈ້ງເຕືອນ", "ກະລຸນາເລືອກວັນ, ກະ, ແລະ ພະນັກງານ", 'warning');
-            }
-            return;
-        }
-
-        // Generate dates
-        const dates = this.generateDateRange(dateFrom, isRange ? dateTo : dateFrom);
-
-        // Create assignment combinations
-        let assignmentCount = 0;
-        dates.forEach(date => {
-            selectedShifts.forEach(shift => {
-                selectedEmployees.forEach(employee => {
-                    const key = `${date}_${shift}`;
-                    
-                    // Check for duplicates
-                    const isDuplicate = this.dutyAssignmentQueue.some(a => 
-                        a.date === date && a.shift === shift && a.employee === employee
-                    );
-
-                    if (!isDuplicate) {
-                        this.dutyAssignmentQueue.push({
-                            date: date,
-                            shift: shift,
-                            employee: employee,
-                            timestamp: Date.now()
-                        });
-                        assignmentCount++;
-                    }
-                });
-            });
-        });
-
-        this.updateStagedQueue();
-
-        if (window.showToast) {
-            window.showToast("✅ ເພີ່ມໃນຄິວ", `ເພີ່ມ ${assignmentCount} ປະຈຳການໃນຄິວ`, 'success');
-        }
-
-        this.clearBatchInputs();
+    addAssignment(index) {
+        const holiday = this.holidayQueue[index];
+        holiday.assignments.push({ date: holiday.start_date, shift: 'shift1', employee: '' });
+        this.renderStagedQueue();
     }
 
-    generateDateRange(startDate, endDate = null) {
-        const dates = [];
-        const start = new Date(startDate);
-        const end = endDate ? new Date(endDate) : new Date(startDate);
-
-        for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-            const year = d.getUTCFullYear();
-            const month = String(d.getUTCMonth() + 1).padStart(2, '0');
-            const day = String(d.getUTCDate()).padStart(2, '0');
-            dates.push(`${year}-${month}-${day}`);
-        }
-
-        return dates;
+    updateAssignment(holidayIndex, assignmentIndex, field, value) {
+        this.holidayQueue[holidayIndex].assignments[assignmentIndex][field] = value;
     }
 
-    clearBatchInputs() {
-        document.getElementById('batchDateFromInput').value = '';
-        document.getElementById('batchDateToInput').value = '';
-        document.getElementById('batchDateToInput').disabled = true;
-        document.getElementById('batchDateRangeToggle').checked = false;
-        
-        document.querySelectorAll('.batchShiftCheckbox').forEach(cb => cb.checked = false);
-        document.querySelectorAll('.batchEmployeeCheckbox').forEach(cb => cb.checked = false);
-        document.getElementById('batchSelectAllEmployeesToggle').checked = false;
-        document.getElementById('batchFilterShiftLeadersToggle').checked = false;
+    removeAssignment(holidayIndex, assignmentIndex) {
+        this.holidayQueue[holidayIndex].assignments.splice(assignmentIndex, 1);
+        this.renderStagedQueue();
     }
 
-    updateStagedQueue() {
-        // Combine holidays and duty assignments into staged queue
-        this.stagedQueue = [];
+    toggleHoliday(index) {
+        this.holidayQueue[index].collapsed = !this.holidayQueue[index].collapsed;
+        this.renderStagedQueue();
+    }
 
-        // Add holidays to staged queue
-        this.holidayQueue.forEach((holiday, idx) => {
-            this.stagedQueue.push({
-                type: 'holiday',
-                data: holiday,
-                id: `h_${idx}`
-            });
-        });
+    removeHolidayFromQueue(index) {
+        this.holidayQueue.splice(index, 1);
+        this.renderStagedQueue();
+    }
 
-        // Add duty assignments grouped by date
-        const dutiesByDate = {};
-        this.dutyAssignmentQueue.forEach(duty => {
-            if (!dutiesByDate[duty.date]) {
-                dutiesByDate[duty.date] = [];
-            }
-            dutiesByDate[duty.date].push(duty);
-        });
-
-        Object.entries(dutiesByDate).forEach(([date, duties], idx) => {
-            this.stagedQueue.push({
-                type: 'duties',
-                date: date,
-                data: duties,
-                id: `d_${idx}`
-            });
-        });
-
+    clearQueue() {
+        this.holidayQueue = [];
         this.renderStagedQueue();
     }
 
     renderStagedQueue() {
         const container = document.getElementById('batchStagedQueueContainer');
         const badge = document.getElementById('batchQueueCountBadge');
+        if (!container || !badge) return;
+        badge.textContent = this.holidayQueue.length;
+        const employees = (window.users || []).filter(user => user && user.role !== 'SUPER_ADMIN' && user.nameLao);
+        const escape = value => this.escapeHtml(value);
 
-        if (!container) return;
-
-        const totalItems = this.holidayQueue.length + this.dutyAssignmentQueue.length;
-        badge.textContent = totalItems;
-
-        if (totalItems === 0) {
-            container.innerHTML = '<p class="text-xs text-slate-400 italic p-2">ບໍ່ມີລາຍການໃນຄິວ</p>';
-            return;
-        }
-
-        const html = this.stagedQueue.map(item => {
-            if (item.type === 'holiday') {
-                const h = item.data;
-                return `
-                    <div class="p-2 bg-blue-100 border-l-4 border-blue-500 rounded flex justify-between items-center">
-                        <div class="flex-1">
-                            <p class="text-xs font-bold text-blue-900">${h.title}</p>
-                            <p class="text-xs text-blue-800">${h.start_date} ຫາ ${h.end_date}</p>
-                        </div>
-                        <button type="button" onclick="holidayBatchManager.removeHolidayFromQueue('${item.id}')" class="p-1 hover:bg-blue-200 text-blue-700 rounded cursor-pointer">
-                            <span class="material-symbols-outlined text-sm">close</span>
-                        </button>
+        container.innerHTML = this.holidayQueue.map((holiday, index) => {
+            const rows = holiday.assignments.map((assignment, rowIndex) => `
+                <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto_auto] gap-2 items-center">
+                    <select aria-label="ພະນັກງານ" class="border rounded-lg p-2 bg-white min-w-0" onchange="holidayBatchManager.updateAssignment(${index}, ${rowIndex}, 'employee', this.value)">
+                        <option value="">ເລືອກພະນັກງານ</option>
+                        ${employees.map(employee => `<option value="${escape(employee.nameLao)}" ${employee.nameLao === assignment.employee ? 'selected' : ''}>${escape(employee.nameLao)}</option>`).join('')}
+                    </select>
+                    <select aria-label="ກະ" class="border rounded-lg p-2 bg-white" onchange="holidayBatchManager.updateAssignment(${index}, ${rowIndex}, 'shift', this.value)">
+                        ${['shift1', 'shift2', 'shift3'].map((shift, i) => `<option value="${shift}" ${shift === assignment.shift ? 'selected' : ''}>ກະ ${i + 1}</option>`).join('')}
+                    </select>
+                    <input aria-label="ວັນທີປະຈຳການ" type="date" min="${escape(holiday.start_date)}" max="${escape(holiday.end_date)}" value="${escape(assignment.date)}" class="border rounded-lg p-2 bg-white" onchange="holidayBatchManager.updateAssignment(${index}, ${rowIndex}, 'date', this.value)">
+                    <button type="button" aria-label="ລຶບພະນັກງານ" onclick="holidayBatchManager.removeAssignment(${index}, ${rowIndex})" class="p-2 text-brand-red">✕</button>
+                </div>`).join('');
+            return `
+                <div class="p-3 bg-white border border-slate-200 border-l-4 border-l-brand-red rounded-lg space-y-2">
+                    <div class="flex items-start gap-2">
+                        <div class="flex-1 min-w-0"><p class="font-bold text-slate-800 break-words">${escape(holiday.title)}</p><p class="text-slate-600">${escape(holiday.start_date)} ຫາ ${escape(holiday.end_date)} · ${holiday.assignments.length} ປະຈຳການ</p></div>
+                        <button type="button" aria-expanded="${!holiday.collapsed}" onclick="holidayBatchManager.toggleHoliday(${index})" class="text-brand-red font-bold p-1">${holiday.collapsed ? 'ຂະຫຍາຍ' : 'ພັບ'}</button>
+                        <button type="button" aria-label="ລຶບວັນພັກ" onclick="holidayBatchManager.removeHolidayFromQueue(${index})" class="p-1 text-brand-red">✕</button>
                     </div>
-                `;
-            } else if (item.type === 'duties') {
-                const shiftMap = { shift1: 'ກະ 1', shift2: 'ກະ 2', shift3: 'ກະ 3' };
-                const duties = item.data;
-                const dutiesByShift = {};
-                
-                duties.forEach(d => {
-                    if (!dutiesByShift[d.shift]) dutiesByShift[d.shift] = [];
-                    dutiesByShift[d.shift].push(d.employee);
-                });
-
-                return `
-                    <div class="p-2 bg-green-100 border-l-4 border-green-600 rounded flex justify-between items-center">
-                        <div class="flex-1">
-                            <p class="text-xs font-bold text-green-900">${item.date}</p>
-                            <div class="text-xs text-green-800 mt-1">
-                                ${Object.entries(dutiesByShift).map(([shift, emps]) => 
-                                    `<p>${shiftMap[shift]}: ${emps.slice(0, 2).join(', ')}${emps.length > 2 ? ' +' + (emps.length - 2) : ''}</p>`
-                                ).join('')}
-                            </div>
-                        </div>
-                        <button type="button" onclick="holidayBatchManager.removeDutiesFromQueue('${item.id}')" class="p-1 hover:bg-green-200 text-green-700 rounded cursor-pointer">
-                            <span class="material-symbols-outlined text-sm">close</span>
-                        </button>
-                    </div>
-                `;
-            }
-        }).join('');
-
-        container.innerHTML = html;
-    }
-
-    removeHolidayFromQueue(id) {
-        const idx = parseInt(id.split('_')[1]);
-        this.holidayQueue.splice(idx, 1);
-        this.updateStagedQueue();
-    }
-
-    removeDutiesFromQueue(id) {
-        const idx = parseInt(id.split('_')[1]);
-        const dateToRemove = this.stagedQueue.find(s => s.id === id)?.date;
-        
-        this.dutyAssignmentQueue = this.dutyAssignmentQueue.filter(d => d.date !== dateToRemove);
-        this.updateStagedQueue();
-    }
-
-    clearQueue() {
-        this.holidayQueue = [];
-        this.dutyAssignmentQueue = [];
-        this.stagedQueue = [];
-        this.updateStagedQueue();
-
-        if (window.showToast) {
-            window.showToast("✅ ລ້າງແລ້ວ", "ຄິວລົບໄດ້ຖືກລ້າງ", 'info');
-        }
+                    ${holiday.collapsed ? '' : `<div class="space-y-2">${rows}<button type="button" onclick="holidayBatchManager.addAssignment(${index})" class="px-3 py-2 border border-brand-red text-brand-red rounded-lg font-bold">+ ເພີ່ມພະນັກງານ</button></div>`}
+                </div>`;
+        }).join('') || '<p class="text-xs text-slate-400 italic p-2">ບໍ່ມີລາຍການໃນຄິວ</p>';
     }
 
     async saveBatchToFirestore() {
-        if (!this.holidayQueue.length && !this.dutyAssignmentQueue.length) {
-            if (window.showToast) {
-                window.showToast("⚠️ ແຈ້ງເຕືອນ", "ບໍ່ມີຂໍ້ມູນທີ່ຈະບັນທຶກ", 'warning');
-            }
+        if (this.saving) return;
+        if (!this.holidayQueue.length) {
+            window.showToast("⚠️ ແຈ້ງເຕືອນ", "ບໍ່ມີຂໍ້ມູນທີ່ຈະບັນທຶກ", 'warning');
+            return;
+        }
+        if (this.holidayQueue.length > 500) {
+            window.showToast("⚠️ ແຈ້ງເຕືອນ", "ບັນທຶກໄດ້ສູງສຸດ 500 ວັນພັກຕໍ່ຄັ້ງ", 'warning');
+            return;
+        }
+        const invalid = this.holidayQueue.some(holiday => holiday.assignments.some(assignment =>
+            !assignment.employee || !['shift1', 'shift2', 'shift3'].includes(assignment.shift) ||
+            !assignment.date || assignment.date < holiday.start_date || assignment.date > holiday.end_date
+        ));
+        if (invalid) {
+            window.showToast("⚠️ ແຈ້ງເຕືອນ", "ກະລຸນາເລືອກພະນັກງານ ແລະ ວັນທີປະຈຳການໃຫ້ຖືກຕ້ອງ", 'warning');
             return;
         }
 
+        this.saving = true;
+        const modal = document.getElementById('holidayModal');
+        const controls = Array.from(modal.querySelectorAll('button, input, select'));
+        const disabled = controls.map(control => control.disabled);
+        controls.forEach(control => { control.disabled = true; });
         try {
-            // Build duty assignments map
-            const dutyAssignmentsMap = {};
-            this.dutyAssignmentQueue.forEach(duty => {
-                const key = `${duty.date}_${duty.shift}`;
-                if (!dutyAssignmentsMap[key]) {
-                    dutyAssignmentsMap[key] = [];
-                }
-                if (!dutyAssignmentsMap[key].includes(duty.employee)) {
-                    dutyAssignmentsMap[key].push(duty.employee);
-                }
-            });
-
-            // Save all holidays with their duty assignments
-            const savePromises = this.holidayQueue.map(async (holiday) => {
-                // Filter duty assignments for this holiday's date range
-                const holidayDuties = {};
-                Object.entries(dutyAssignmentsMap).forEach(([key, employees]) => {
-                    const dateStr = key.split('_')[0];
-                    if (dateStr >= holiday.start_date && dateStr <= holiday.end_date) {
-                        holidayDuties[key] = employees;
-                    }
+            const db = this.db || await waitForFirestore();
+            const batch = db.batch();
+            const collection = db.collection('holiday_locks');
+            this.holidayQueue.forEach(holiday => {
+                const duties = {};
+                holiday.assignments.forEach(assignment => {
+                    const key = `${assignment.date}_${assignment.shift}`;
+                    if (!duties[key]) duties[key] = [];
+                    if (!duties[key].includes(assignment.employee)) duties[key].push(assignment.employee);
                 });
-
-                // Merge with any duties assigned specifically to this holiday
-                return firebaseDB.setDocument('holiday_locks', holiday.id, {
-                    name: holiday.title,
-                    name_lao: holiday.title,
-                    start_date: holiday.start_date,
-                    end_date: holiday.end_date,
-                    locked: true,
-                    duty_assignments: holidayDuties,
-                    created_at: holiday.created_at,
-                    batch_created: true
+                batch.set(collection.doc(), {
+                    name: holiday.title, name_lao: holiday.title,
+                    start_date: holiday.start_date, end_date: holiday.end_date,
+                    locked: true, duty_assignments: duties,
+                    created_at: holiday.created_at, batch_created: true
                 });
             });
-
-            await Promise.all(savePromises);
-
-            // Also save standalone duty assignments (not tied to specific holidays)
-            const standaloneAssignmentCount = this.dutyAssignmentQueue.length;
-
-            // Clear queues
-            this.holidayQueue = [];
-            this.dutyAssignmentQueue = [];
-            this.updateStagedQueue();
-
-            // Close modal
-            document.getElementById('holidayModal')?.classList.add('hidden');
-
-            // Show success toast
-            if (window.showToast) {
-                window.showToast(
-                    "✅ ສຳເລັດ",
-                    `ບັນທຶກ ${this.holidayQueue.length} ວັນພັກ ແລະ ${standaloneAssignmentCount} ປະຈຳການ`,
-                    'success'
-                );
-            }
-
-            // Inject into current schedule if available
-            if (window.holidayDutyManager) {
-                const sheet = getActiveSheet();
-                if (sheet && sheet.data) {
-                    await window.holidayDutyManager.injectDutiesToSchedule(sheet, sheet.monthKey);
-                    await renderScheduleTable({ skipHolidayInjection: false });
-                }
-            }
-
+            await batch.commit();
+            const count = this.holidayQueue.length;
+            this.clearQueue();
+            modal.classList.add('hidden');
+            window.showToast("✅ ສຳເລັດ", `ບັນທຶກ ${count} ວັນພັກແລ້ວ`, 'success');
         } catch (error) {
-            console.error("❌ Error saving batch to Firestore:", error);
-            if (window.showToast) {
-                window.showToast("❌ ຜิດພາດ", "ບໍ່ສາມາດບັນທຶກໄດ້: " + error.message, 'error');
-            }
+            console.error("Error saving holiday batch:", error);
+            window.showToast("❌ ຜິດພາດ", "ບໍ່ສາມາດບັນທຶກໄດ້: " + error.message, 'error');
+            return;
+        } finally {
+            controls.forEach((control, index) => { control.disabled = disabled[index]; });
+            this.saving = false;
+        }
+
+        if (typeof window.renderScheduleTable === 'function') {
+            await window.renderScheduleTable({ skipSwapSync: true });
         }
     }
 }
 
-// Initialize global instance
 window.holidayBatchManager = null;
-
 function initHolidayBatchManager() {
-    if (!window.holidayBatchManager) {
-        window.holidayBatchManager = new HolidayBatchManager();
-    }
+    if (!window.holidayBatchManager) window.holidayBatchManager = new HolidayBatchManager();
 }
-
 setTimeout(initHolidayBatchManager, 1500);
-
-console.log("✅ Holiday Batch Manager Module Loaded");

@@ -82,7 +82,7 @@ class WeekendShiftSyncManager {
      * Main sync function: Inject next week's shifts 1, 2, 3 into current week's SAT/SUN
      * Called when rendering schedule for a month
      */
-    async syncWeekendShifts(sheet, monthKey, groupId) {
+    async syncWeekendShifts(sheet, monthKey, groupId, protectedDates = {}) {
         try {
             if (!sheet || !sheet.data || !this.ready) return 0;
 
@@ -93,6 +93,7 @@ class WeekendShiftSyncManager {
             for (let day = 1; day <= daysInMonth; day++) {
                 const dayStr = String(day).padStart(2, '0');
                 const dateStr = `${monthKey}-${dayStr}`;
+                if (protectedDates[dateStr]) continue;
                 const dateObj = new Date(Date.UTC(this.parseDateStr(dateStr).year, this.parseDateStr(dateStr).month - 1, day));
                 const dayOfWeek = dateObj.getUTCDay();
 

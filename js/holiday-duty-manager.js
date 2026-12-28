@@ -15,6 +15,9 @@ class HolidayDutyManager {
             this.ready = true;
             this.setupHolidayModalEnhancements();
             await this.loadHolidayDutyAssignments();
+            if (typeof window.renderScheduleTable === 'function') {
+                await window.renderScheduleTable();
+            }
             console.log("✅ Holiday Duty Manager initialized");
         } catch (error) {
             console.error("❌ Holiday Duty Manager init error:", error);
@@ -184,35 +187,56 @@ class HolidayDutyManager {
         }
     }
 
+    async loadLockedHolidays() {
+        const db = this.db || await waitForFirestore();
+        const holidays = [];
+        let lastDoc = null;
+        do {
+            let query = db.collection('holiday_locks').where('locked', '==', true).limit(100);
+            if (lastDoc) query = query.startAfter(lastDoc);
+            const snapshot = await query.get();
+            holidays.push(...snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+            lastDoc = snapshot.docs.length === 100 ? snapshot.docs[snapshot.docs.length - 1] : null;
+        } while (lastDoc);
+        return holidays;
+    }
+
     async injectDutiesToSchedule(sheet, monthKey) {
-        try {
-            if (!sheet || !sheet.data) return 0;
+        const holidays = await this.loadLockedHolidays();
+        const namesByDate = {};
+        const [year, month] = monthKey.split('-').map(Number);
+        const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        const shifts = ['shift1', 'shift2', 'shift3'];
 
-            const holidays = await firebaseDB.queryDocuments('holiday_locks', { field: 'locked', value: true });
-            let injectedCount = 0;
+        holidays.forEach(holiday => {
+            const start = holiday.start_date || holiday.start;
+            const end = holiday.end_date || holiday.end || start;
+            if (!start || !end || start > `${monthKey}-${String(days).padStart(2, '0')}` || end < `${monthKey}-01`) return;
+            for (let day = 1; day <= days; day++) {
+                const date = `${monthKey}-${String(day).padStart(2, '0')}`;
+                if (date < start || date > end) continue;
+                if (!namesByDate[date]) namesByDate[date] = [];
+                const name = holiday.name_lao || holiday.name || holiday.title || 'ວັນພັກ';
+                if (!namesByDate[date].includes(name)) namesByDate[date].push(name);
 
-            holidays.forEach(holiday => {
-                if (holiday.duty_assignments) {
-                    Object.entries(holiday.duty_assignments).forEach(([key, staff]) => {
-                        const [dateStr, shift] = key.split('_');
-                        // Only inject if date is in current month
-                        if (dateStr.startsWith(monthKey)) {
-                            if (!sheet.data[dateStr]) {
-                                sheet.data[dateStr] = { shift1: [], shift2: [], shift3: [] };
-                            }
-                            // Ensure staff are in correct shift
-                            sheet.data[dateStr][shift] = [...new Set([...sheet.data[dateStr][shift], ...staff])];
-                            injectedCount++;
-                        }
+                const assignments = holiday.duty_assignments || {};
+                shifts.forEach(shift => {
+                    let staff = assignments[`${date}_${shift}`];
+                    if (!Array.isArray(staff)) staff = [];
+                    if (holiday.assigned_shift === shift && Array.isArray(holiday.locked_staff)) {
+                        staff = staff.concat(holiday.locked_staff);
+                    }
+                    if (!staff.length) return;
+                    if (!sheet.data[date]) sheet.data[date] = { shift1: [], shift2: [], shift3: [] };
+                    const existing = Array.isArray(sheet.data[date][shift]) ? sheet.data[date][shift] : [];
+                    staff.forEach(name => {
+                        if (typeof name === 'string' && name && !existing.includes(name)) existing.push(name);
                     });
-                }
-            });
-
-            return injectedCount;
-        } catch (error) {
-            console.error("❌ Error injecting duties:", error);
-            return 0;
-        }
+                    sheet.data[date][shift] = existing;
+                });
+            }
+        });
+        return namesByDate;
     }
 }
 
