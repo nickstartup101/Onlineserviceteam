@@ -12,7 +12,14 @@ and manually edited schedule shifts are not replaced.
 
 Weekend sync continues to use the next week's shifts on ordinary weekends.
 During schedule rendering, dates marked as holidays are excluded from weekend
-sync to avoid overwriting their existing schedule. Shifts 2 and 3 use the next
-Monday's staff; shift 1 draws from that Monday's shift 1 pool. Fixed and
-manually edited cells take precedence, so a lock can prevent an exact match.
+sync to avoid overwriting their existing schedule. Shifts 2 and 3 each target
+one leader and two technical staff, with technicians drawn from the
+corresponding Monday pool and leaders from Monday or the configured roster.
+Shift 1 targets one leader and one technical staff member, preserving the
+generator's technical capacity. Selection rotates using weekend counts within
+the month, including holiday assignments, and avoids consecutive-day repeats
+when counts are equal. Unlocked staff on leave are not selected.
+Fixed and manually edited cells take precedence; if locks or available staff
+prevent a quota, the existing locks are retained and a warning is logged.
 New manual cell edits are saved as protected slots in the schedule data.
+The separate seven-person rotation is left unchanged.

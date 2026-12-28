@@ -1017,8 +1017,17 @@ async function executeBatchMonthGenerate() {
             var syncPromises = window.scheduleSheets.map(async function(sheet) {
                 if (sheet && sheet.data && sheet.monthKey) {
                     var currentGroupId = window.selectedGroupId || 'main';
-                    var protectedDates = await window.holidayDutyManager.injectDutiesToSchedule({ data: {} }, sheet.monthKey);
-                    var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, sheet.monthKey, currentGroupId, protectedDates);
+                    var holidayProjection = { data: {} };
+                    Object.keys(sheet.data).forEach(function(date) {
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !sheet.data[date]) return;
+                        var day = sheet.data[date];
+                        holidayProjection.data[date] = Object.assign({}, day);
+                        ['shift1', 'shift2', 'shift3'].forEach(function(shift) {
+                            holidayProjection.data[date][shift] = Array.isArray(day[shift]) ? day[shift].slice() : [];
+                        });
+                    });
+                    var protectedDates = await window.holidayDutyManager.injectDutiesToSchedule(holidayProjection, sheet.monthKey);
+                    var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, sheet.monthKey, currentGroupId, protectedDates, holidayProjection.data);
                     if (syncedCount > 0) {
                         window.weekendShiftSyncManager.showSyncStatus();
                     }
@@ -1345,7 +1354,7 @@ async function renderScheduleTable(options) {
     if (!opts.skipWeekendSync && holidayDataAvailable && window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready) {
         try {
             var currentGroupId = window.selectedGroupId || 'main';
-            var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, mKey, currentGroupId, protectedDates);
+            var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, mKey, currentGroupId, protectedDates, holidaySheet.data);
             if (syncedCount > 0) window.weekendShiftSyncManager.showSyncStatus();
         } catch (error) {
             console.error('⚠️ Weekend shift sync error:', error);

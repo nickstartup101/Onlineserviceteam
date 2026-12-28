@@ -187,34 +187,48 @@ test('weekend sync skips protected holidays but continues on ordinary weekends',
     assert.deepEqual(Array.from(sheet.data['2027-01-03'].shift1), ['Next']);
 });
 
-test('weekend shifts follow the active Monday while preserving fixed and manual slots', async () => {
+test('weekends meet quotas from Monday pools and retain fixed and manual slots', async () => {
     const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
     const warnings = [];
     ctx.console = { warn: message => warnings.push(message), error: console.error, log() {} };
     ctx.firebaseDB = { async getDocument() { return null; } };
-    ctx.window.fixedShiftsConfig = [{ nameLao: 'Fixed', fixedShift: 'shift2' }];
+    ctx.window.users = ['L1', 'L2', 'L3', 'L4'].map(nameLao => ({ nameLao, isLeader: true }));
+    ctx.window.fixedShiftsConfig = [{ nameLao: 'L2', fixedShift: 'shift2' }];
     const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
     Object.assign(manager, { ready: true, syncLog: [] });
     const sheet = { id: 'main', monthKey: '2027-01', data: {
-        '2027-01-02': { shift1: ['A'], shift2: ['Fixed', 'ສຸລິຍະສັກ'], shift3: ['Old'] },
-        '2027-01-03': { shift1: ['B'], shift2: ['Manual', ''], shift3: ['Old'],
-            _manual_locks: { shift2: { 0: true, 1: true } } },
-        '2027-01-04': { shift1: ['A', 'B'], shift2: ['ໄກສະຫວາດ', 'ແພັກເກີ້'], shift3: ['ສຸລິຍະສັກ', 'ສີຊົມພູ'] }
+        '2027-01-02': { shift1: ['ສົນທະຍາ'], shift2: ['L2', 'ສຸລິຍະສັກ'], shift3: ['Old'],
+            _manual_locks: { shift1: { 0: true } } },
+        '2027-01-03': { shift1: ['ບຸນຮັກ'], shift2: ['Manual', ''], shift3: ['Old'],
+            _manual_locks: { shift1: { 0: true }, shift2: { 0: true, 1: true } } },
+        '2027-01-04': { shift1: ['L1', 'L4', 'ສົນທະຍາ', 'ບຸນຮັກ'],
+            shift2: ['L2', 'ໄກສະຫວາດ', 'ແພັກເກີ້', 'Other'],
+            shift3: ['L3', 'ສຸລິຍະສັກ', 'ສີຊົມພູ'] }
     } };
     ctx.window.scheduleSheets = [sheet];
     await manager.syncWeekendShifts(sheet, '2027-01', 'main');
     const sat = sheet.data['2027-01-02'];
     const sun = sheet.data['2027-01-03'];
-    assert.deepEqual(Array.from(sat.shift3), ['ສຸລິຍະສັກ', 'ສີຊົມພູ']);
-    assert.deepEqual(Array.from(sat.shift2), ['Fixed', 'ໄກສະຫວາດ', 'ແພັກເກີ້']);
-    assert.deepEqual(Array.from(sun.shift3), ['ສຸລິຍະສັກ', 'ສີຊົມພູ']);
-    assert.deepEqual(Array.from(sun.shift2), ['Manual', '', 'ໄກສະຫວາດ', 'ແພັກເກີ້']);
-    assert.deepEqual(Array.from(sat.shift1), ['A']);
-    assert.deepEqual(Array.from(sun.shift1), ['B']);
+    for (const day of [sat, sun]) {
+        for (const shift of ['shift1', 'shift2', 'shift3']) {
+            const names = day[shift].filter(Boolean);
+            assert.equal(names.filter(name => /^L[1-4]$/.test(name)).length, 1);
+            assert.equal(names.filter(name => !/^L[1-4]$/.test(name)).length, shift === 'shift1' ? 1 : 2);
+        }
+        assert.ok(day.shift3.includes('ສຸລິຍະສັກ'));
+        assert.ok(day.shift3.includes('ສີຊົມພູ'));
+        const all = [...day.shift1, ...day.shift2, ...day.shift3].filter(Boolean);
+        assert.equal(new Set(all).size, all.length);
+    }
+    assert.equal(sat.shift2[0], 'L2');
+    assert.equal(sat.shift1[0], 'ສົນທະຍາ');
+    assert.equal(sun.shift1[0], 'ບຸນຮັກ');
+    assert.equal(sun.shift2[0], 'Manual');
+    assert.equal(sun.shift2[1], '');
+    const before = JSON.stringify(sheet.data);
     await manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    assert.equal(JSON.stringify(sheet.data), before);
     assert.equal(warnings.filter(message => message.includes('main_2027-02')).length, 1);
-    assert.equal(new Set([...sat.shift1, ...sat.shift2, ...sat.shift3].filter(Boolean)).size,
-        [...sat.shift1, ...sat.shift2, ...sat.shift3].filter(Boolean).length);
 });
 
 test('cross-month weekend sync uses the matching sheet and does not touch protected holidays', async () => {
@@ -231,6 +245,128 @@ test('cross-month weekend sync uses the matching sheet and does not touch protec
     await manager.syncWeekendShifts(current, '2027-01', 'main', { '2027-01-30': true });
     assert.deepEqual(Array.from(current.data['2027-01-30'].shift2), ['Holiday']);
     assert.deepEqual(Array.from(current.data['2027-01-31'].shift3), ['C']);
+});
+
+test('weekend selection rotates eligible leaders and staff fairly across the month', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.window.users = ['L1', 'L2', 'L3', 'L4'].map(nameLao => ({ nameLao, isLeader: true }));
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'fair', monthKey: '2027-01', data: {} };
+    const monday = {
+        shift1: ['L1', 'L4', 'D1', 'D2', 'D3', 'D4'],
+        shift2: ['L2', 'T1', 'T2', 'T3', 'T4'],
+        shift3: ['L3', 'N1', 'N2', 'N3', 'N4']
+    };
+    for (const date of ['04', '11', '18', '25']) sheet.data[`2027-01-${date}`] = monday;
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', { '2027-01-30': true, '2027-01-31': true });
+    const counts = {};
+    for (const date of ['02', '03', '09', '10', '16', '17', '23', '24']) {
+        const day = sheet.data[`2027-01-${date}`];
+        const names = [...day.shift1, ...day.shift2, ...day.shift3].filter(Boolean);
+        assert.equal(new Set(names).size, names.length);
+        for (const shift of ['shift1', 'shift2', 'shift3']) {
+            assert.equal(day[shift].filter(name => /^L/.test(name)).length, 1);
+            assert.equal(day[shift].filter(name => name && !/^L/.test(name)).length, shift === 'shift1' ? 1 : 2);
+        }
+        names.forEach(name => { counts[name] = (counts[name] || 0) + 1; });
+    }
+    for (const name of ['L1', 'L2', 'L3', 'L4']) assert.equal(counts[name], 6);
+    for (const name of ['T1', 'T2', 'T3', 'T4', 'N1', 'N2', 'N3', 'N4']) assert.equal(counts[name], 4);
+    for (const name of ['D1', 'D2', 'D3', 'D4']) assert.equal(counts[name], 2);
+    const once = JSON.stringify(sheet.data);
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', { '2027-01-30': true, '2027-01-31': true });
+    assert.equal(JSON.stringify(sheet.data), once);
+});
+
+test('holiday assignments count towards rotation without changing the holiday', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.window.users = ['L1', 'L2', 'L3', 'L4'].map(nameLao => ({ nameLao, isLeader: true }));
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'holiday', monthKey: '2027-01', data: {
+        '2027-01-02': { shift1: ['Original'], shift2: [], shift3: [] },
+        '2027-01-04': { shift1: ['L1', 'L4', 'D1'], shift2: ['L2', 'T1', 'T2'],
+            shift3: ['L3', 'N1', 'N2', 'N3', 'N4'] }
+    } };
+    const holiday = { shift1: ['Original'], shift2: [], shift3: ['N1', 'N2'] };
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main', { '2027-01-02': true },
+        { '2027-01-02': holiday });
+    assert.deepEqual(Array.from(sheet.data['2027-01-02'].shift1), ['Original']);
+    assert.deepEqual(Array.from(sheet.data['2027-01-03'].shift3).filter(name => /^N/.test(name)), ['N3', 'N4']);
+    assert.deepEqual(holiday.shift3, ['N1', 'N2']);
+});
+
+test('a first-Sunday rotation avoids previous-month Saturday staff when counts tie', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const previous = { id: 'july', monthKey: '2027-07', status: 'DRAFT', data: {
+        '2027-07-31': { shift1: [], shift2: [], shift3: ['N1', 'N2'] }
+    } };
+    const sheet = { id: 'august', monthKey: '2027-08', status: 'DRAFT', data: {
+        '2027-08-02': { shift1: ['L1', 'D1'], shift2: ['L2', 'T1', 'T2'],
+            shift3: ['L3', 'N1', 'N2', 'N3', 'N4'] }
+    } };
+    ctx.window.scheduleSheets = [previous, sheet];
+    await manager.syncWeekendShifts(sheet, '2027-08', 'main');
+    assert.deepEqual(Array.from(sheet.data['2027-08-01'].shift3).filter(name => /^N/.test(name)), ['N3', 'N4']);
+});
+
+test('unlocked staff on leave are not selected, while locked staff remain', () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    ctx.window.getStaffLeaveInfo = name => ['Locked', 'N1'].includes(name);
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    const sheet = { id: 'leave', data: {
+        '2027-01-02': { shift1: [], shift2: ['Locked'], shift3: [],
+            _manual_locks: { shift2: { 0: true } } }
+    } };
+    const monday = { shift1: ['L1', 'D1'], shift2: ['L2', 'T1', 'T2'],
+        shift3: ['L3', 'N1', 'N2', 'N3'] };
+    manager.alignWeekendDay(sheet, '2027-01-02', monday, 6);
+    assert.equal(sheet.data['2027-01-02'].shift2[0], 'Locked');
+    assert.ok(!sheet.data['2027-01-02'].shift3.includes('N1'));
+    assert.ok(sheet.data['2027-01-02'].shift3.includes('N2'));
+    assert.ok(sheet.data['2027-01-02'].shift3.includes('N3'));
+});
+
+test('conflicting locks remain unchanged even when they exceed a quota', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    const warnings = [];
+    ctx.console = { warn: message => warnings.push(message), error: console.error, log() {} };
+    ctx.window.users = ['L1', 'L2', 'L3'].map(nameLao => ({ nameLao, isLeader: true }));
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    const sheet = { id: 'locked', data: {
+        '2027-01-02': { shift1: [], shift2: ['L2', 'T1', 'T2', 'T3'], shift3: ['T1'],
+            _manual_locks: { shift2: { 0: true, 1: true, 2: true, 3: true }, shift3: { 0: true } } }
+    } };
+    const monday = { shift1: ['L1', 'D1'], shift2: ['L2', 'T1', 'T2', 'T3'], shift3: ['L3', 'N1', 'N2'] };
+    manager.alignWeekendDay(sheet, '2027-01-02', monday, 6);
+    assert.deepEqual(Array.from(sheet.data['2027-01-02'].shift2), ['L2', 'T1', 'T2', 'T3']);
+    assert.equal(sheet.data['2027-01-02'].shift3[0], 'T1');
+    assert.ok(warnings.some(message => message.includes('2027-01-02 shift2')));
+});
+
+test('the separate seven-person rotation is left untouched', async () => {
+    const ctx = contextFor(['weekend-shift-sync.js']);
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'seven', isG7GroupSheet: true, data: {
+        '2027-01-02': { shift1: ['A'], shift2: ['B', 'C'], shift3: ['D', 'E'] }
+    } };
+    const before = JSON.stringify(sheet.data);
+    assert.equal(await manager.syncWeekendShifts(sheet, '2027-01', 'contract'), 0);
+    assert.equal(JSON.stringify(sheet.data), before);
+    delete sheet.isG7GroupSheet;
+    sheet.data['2027-01-02'].isG7Team = true;
+    const legacy = JSON.stringify(sheet.data);
+    assert.equal(await manager.syncWeekendShifts(sheet, '2027-01', 'contract'), 0);
+    assert.equal(JSON.stringify(sheet.data), legacy);
 });
 
 test('an older delayed render cannot clear a newer month', async () => {
