@@ -186,3 +186,125 @@ test('weekend sync skips protected holidays but continues on ordinary weekends',
     assert.deepEqual(Array.from(sheet.data['2027-01-02'].shift1), ['Locked']);
     assert.deepEqual(Array.from(sheet.data['2027-01-03'].shift1), ['Next']);
 });
+
+test('weekend shifts follow the active Monday while preserving fixed and manual slots', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    const warnings = [];
+    ctx.console = { warn: message => warnings.push(message), error: console.error, log() {} };
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    ctx.window.fixedShiftsConfig = [{ nameLao: 'Fixed', fixedShift: 'shift2' }];
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'main', monthKey: '2027-01', data: {
+        '2027-01-02': { shift1: ['A'], shift2: ['Fixed', 'ສຸລິຍະສັກ'], shift3: ['Old'] },
+        '2027-01-03': { shift1: ['B'], shift2: ['Manual', ''], shift3: ['Old'],
+            _manual_locks: { shift2: { 0: true, 1: true } } },
+        '2027-01-04': { shift1: ['A', 'B'], shift2: ['ໄກສະຫວາດ', 'ແພັກເກີ້'], shift3: ['ສຸລິຍະສັກ', 'ສີຊົມພູ'] }
+    } };
+    ctx.window.scheduleSheets = [sheet];
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    const sat = sheet.data['2027-01-02'];
+    const sun = sheet.data['2027-01-03'];
+    assert.deepEqual(Array.from(sat.shift3), ['ສຸລິຍະສັກ', 'ສີຊົມພູ']);
+    assert.deepEqual(Array.from(sat.shift2), ['Fixed', 'ໄກສະຫວາດ', 'ແພັກເກີ້']);
+    assert.deepEqual(Array.from(sun.shift3), ['ສຸລິຍະສັກ', 'ສີຊົມພູ']);
+    assert.deepEqual(Array.from(sun.shift2), ['Manual', '', 'ໄກສະຫວາດ', 'ແພັກເກີ້']);
+    assert.deepEqual(Array.from(sat.shift1), ['A']);
+    assert.deepEqual(Array.from(sun.shift1), ['B']);
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    assert.equal(warnings.filter(message => message.includes('main_2027-02')).length, 1);
+    assert.equal(new Set([...sat.shift1, ...sat.shift2, ...sat.shift3].filter(Boolean)).size,
+        [...sat.shift1, ...sat.shift2, ...sat.shift3].filter(Boolean).length);
+});
+
+test('cross-month weekend sync uses the matching sheet and does not touch protected holidays', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js']);
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const current = { id: 'january', status: 'DRAFT', monthKey: '2027-01', data: {
+        '2027-01-30': { shift1: [], shift2: ['Holiday'], shift3: [] },
+        '2027-01-31': { shift1: [], shift2: [], shift3: ['Old'] }
+    } };
+    ctx.window.scheduleSheets = [current, { id: 'february', status: 'DRAFT', monthKey: '2027-02',
+        data: { '2027-02-01': { shift1: ['A'], shift2: ['B'], shift3: ['C'] } } }];
+    await manager.syncWeekendShifts(current, '2027-01', 'main', { '2027-01-30': true });
+    assert.deepEqual(Array.from(current.data['2027-01-30'].shift2), ['Holiday']);
+    assert.deepEqual(Array.from(current.data['2027-01-31'].shift3), ['C']);
+});
+
+test('an older delayed render cannot clear a newer month', async () => {
+    const elements = { scheduleTableBody: { innerHTML: 'previous table' } };
+    const ctx = contextFor(['schedule.js'], elements);
+    const jan = { id: 'jan', monthKey: '2027-01', data: {} };
+    const feb = { id: 'feb', monthKey: '2027-02', data: {} };
+    ctx.window.scheduleSheets = [jan, feb];
+    ctx.window.activeSheetId = 'jan';
+    let release;
+    let calls = 0;
+    ctx.fetchScheduleSwapsFromCloud = () => ++calls === 1
+        ? new Promise(resolve => { release = resolve; })
+        : Promise.resolve();
+    const first = ctx.window.renderScheduleTable();
+    assert.equal(elements.scheduleTableBody.innerHTML, 'previous table');
+    ctx.window.activeSheetId = 'feb';
+    await ctx.window.renderScheduleTable();
+    release();
+    await first;
+    assert.match(elements.scheduleTableBody.innerHTML, /28\/02\/2027/);
+    assert.doesNotMatch(elements.scheduleTableBody.innerHTML, /31\/01\/2027/);
+});
+
+test('a manual cell edit remains protected on subsequent weekend sync', async () => {
+    const ctx = contextFor(['schedule.js', 'weekend-shift-sync.js'], {
+        scheduleTableBody: { innerHTML: '' }
+    });
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { id: 'one', monthKey: '2027-01', data: {
+        '2027-01-02': { shift1: ['A'], shift2: ['Old'], shift3: ['C'] },
+        '2027-01-04': { shift1: ['A'], shift2: ['Next'], shift3: ['C'] }
+    } };
+    ctx.window.scheduleSheets = [sheet];
+    ctx.window.activeSheetId = 'one';
+    await ctx.applyCellUpdate(sheet, '2027-01-02', 'shift2', 0, 'Manual');
+    manager.alignWeekendDay(sheet, '2027-01-02', sheet.data['2027-01-04'], 6);
+    assert.equal(sheet.data['2027-01-02'].shift2[0], 'Manual');
+    assert.equal(sheet.data['2027-01-02']._manual_locks.shift2[0], true);
+});
+
+test('incomplete Monday data leaves weekend assignments intact', async () => {
+    const ctx = contextFor(['weekend-shift-sync.js']);
+    ctx.firebaseDB = { async getDocument() { return null; } };
+    const manager = vm.runInContext('Object.create(WeekendShiftSyncManager.prototype)', ctx);
+    Object.assign(manager, { ready: true, syncLog: [] });
+    const sheet = { monthKey: '2027-01', data: {
+        '2027-01-02': { shift1: ['A'], shift2: ['B'], shift3: ['C'] },
+        '2027-01-04': { shift1: ['A'] }
+    } };
+    await manager.syncWeekendShifts(sheet, '2027-01', 'main');
+    assert.deepEqual(Array.from(sheet.data['2027-01-02'].shift2), ['B']);
+    assert.deepEqual(Array.from(sheet.data['2027-01-02'].shift3), ['C']);
+});
+
+test('zoom updates layout and keeps fallback scaling scrollable', () => {
+    const display = { innerText: '' };
+    const ctx = contextFor(['zoom-controller.js'], { zoomPercentDisplay: display });
+    const controller = vm.runInContext('Object.create(ScheduleZoomController.prototype)', ctx);
+    controller.table = { style: {}, offsetWidth: 820, offsetHeight: 2000 };
+    Object.assign(controller, { minZoom: 0.5, maxZoom: 2.5 });
+    ctx.CSS = { supports: () => true };
+    controller.setZoom(1.5);
+    assert.equal(controller.table.style.zoom, 1.5);
+    assert.equal(display.innerText, '150%');
+    controller.suspendLayout = true;
+    controller.table.style.zoom = '1';
+    controller.refreshLayout();
+    assert.equal(controller.table.style.zoom, '1');
+    controller.suspendLayout = false;
+    ctx.CSS.supports = () => false;
+    controller.refreshLayout();
+    assert.equal(controller.table.style.transform, 'scale(1.5)');
+    assert.equal(controller.table.style.marginRight, '410px');
+    assert.equal(controller.table.style.marginBottom, '1000px');
+});

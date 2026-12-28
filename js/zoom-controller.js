@@ -27,6 +27,10 @@ class ScheduleZoomController {
         
         // Add event listeners
         this.attachEventListeners();
+        if (typeof ResizeObserver !== 'undefined') {
+            this.resizeObserver = new ResizeObserver(() => this.refreshLayout());
+            this.resizeObserver.observe(this.table);
+        }
         
         console.log("✅ Schedule Zoom Controller initialized");
     }
@@ -137,10 +141,7 @@ class ScheduleZoomController {
         
         this.currentZoom = zoomLevel;
         
-        // Apply transform to table
-        this.table.style.transform = `scale(${zoomLevel})`;
-        this.table.style.transformOrigin = 'top center';
-        this.table.style.transition = 'transform 0.2s ease';
+        this.refreshLayout();
         
         // Update display
         const percentage = Math.round(zoomLevel * 100);
@@ -149,8 +150,23 @@ class ScheduleZoomController {
             display.innerText = percentage + '%';
         }
         
-        // Log zoom level
-        console.log(`🔍 Schedule zoom: ${percentage}%`);
+    }
+
+    refreshLayout() {
+        if (!this.table || this.suspendLayout) return;
+        if (typeof CSS !== 'undefined' && CSS.supports('zoom', '1')) {
+            this.table.style.transform = '';
+            this.table.style.marginRight = '';
+            this.table.style.marginBottom = '';
+            this.table.style.zoom = this.currentZoom;
+        } else {
+            this.table.style.zoom = '';
+            this.table.style.transform = `scale(${this.currentZoom})`;
+            this.table.style.transformOrigin = 'top left';
+            this.table.style.marginLeft = '0';
+            this.table.style.marginRight = `${Math.max(0, this.table.offsetWidth * (this.currentZoom - 1))}px`;
+            this.table.style.marginBottom = `${this.table.offsetHeight * (this.currentZoom - 1)}px`;
+        }
     }
     
     // Reset zoom when container becomes visible (e.g., tab switched)

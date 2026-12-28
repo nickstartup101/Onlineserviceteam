@@ -1011,15 +1011,13 @@ async function executeBatchMonthGenerate() {
     if (firstGeneratedSheetId) window.activeSheetId = firstGeneratedSheetId;
 
     // Apply weekend shift sync from next week
-    if (window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready) {
+    if (window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready &&
+        window.holidayDutyManager && window.holidayDutyManager.ready) {
         try {
             var syncPromises = window.scheduleSheets.map(async function(sheet) {
                 if (sheet && sheet.data && sheet.monthKey) {
                     var currentGroupId = window.selectedGroupId || 'main';
-                    var protectedDates = {};
-                    if (window.holidayDutyManager && window.holidayDutyManager.ready) {
-                        protectedDates = await window.holidayDutyManager.injectDutiesToSchedule({ data: {} }, sheet.monthKey);
-                    }
+                    var protectedDates = await window.holidayDutyManager.injectDutiesToSchedule({ data: {} }, sheet.monthKey);
                     var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, sheet.monthKey, currentGroupId, protectedDates);
                     if (syncedCount > 0) {
                         window.weekendShiftSyncManager.showSyncStatus();
@@ -1257,6 +1255,7 @@ async function renderScheduleTable(options) {
     if (typeof window.renderScheduleStaffRoster === 'function') window.renderScheduleStaffRoster();
 
     await fetchScheduleSwapsFromCloud();
+    if (renderId !== window._scheduleRenderId) return;
 
     if (!opts.skipSwapSync) {
         syncAllApprovedSwapsIntoSheet(sheet);
@@ -1310,7 +1309,7 @@ async function renderScheduleTable(options) {
 
     var tbody = document.getElementById('scheduleTableBody');
     if (!tbody) return;
-    tbody.innerHTML = '';
+    var rowsHtml = '';
     var dayNamesLao = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
     var isAdmin = window.currentUser && window.currentUser.role === 'SUPER_ADMIN';
 
@@ -1325,13 +1324,16 @@ async function renderScheduleTable(options) {
         });
     });
     var holidayNames = {};
+    var holidayDataAvailable = false;
     if (!opts.skipHolidayInjection && window.holidayDutyManager && window.holidayDutyManager.ready) {
         try {
             holidayNames = await window.holidayDutyManager.injectDutiesToSchedule(holidaySheet, mKey);
+            holidayDataAvailable = true;
         } catch (error) {
             console.error('Holiday loading error:', error);
             if (window.showToast) window.showToast('ຜິດພາດ', 'ບໍ່ສາມາດໂຫຼດວັນພັກ: ' + error.message, 'error');
         }
+        if (renderId !== window._scheduleRenderId) return;
     }
 
     var protectedDates = Object.assign({}, holidayNames);
@@ -1340,7 +1342,7 @@ async function renderScheduleTable(options) {
         if (isDateInHolidayRange(dateKey) || (scheduleData[dateKey] && scheduleData[dateKey]._is_holiday)) protectedDates[dateKey] = true;
     }
 
-    if (!opts.skipWeekendSync && window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready) {
+    if (!opts.skipWeekendSync && holidayDataAvailable && window.weekendShiftSyncManager && window.weekendShiftSyncManager.ready) {
         try {
             var currentGroupId = window.selectedGroupId || 'main';
             var syncedCount = await window.weekendShiftSyncManager.syncWeekendShifts(sheet, mKey, currentGroupId, protectedDates);
@@ -1375,14 +1377,14 @@ async function renderScheduleTable(options) {
 
         if (shouldShowHeader) {
             if (isWeekendOrHol) {
-                tbody.innerHTML += '<tr class="bg-red-50/80 font-bold border-t-2 border-b border-black text-brand-red">' +
+                rowsHtml += '<tr class="bg-red-50/80 font-bold border-t-2 border-b border-black text-brand-red">' +
                     '<td colspan="2" style="width: 140px; min-width: 140px;" class="p-1 text-center font-bold text-xs">ວັນພັກ</td>' +
                     '<td style="width: 33%;" class="p-1 text-center font-bold text-xs">08:00 - 13:30</td>' +
                     '<td style="width: 31%;" class="p-1 text-center font-bold text-xs">13:30 - 19:00</td>' +
                     '<td style="width: 22%;" class="p-1 text-center font-bold text-xs">19:00 - 08:00</td>' +
                 '</tr>';
             } else {
-                tbody.innerHTML += '<tr class="bg-slate-100 font-bold border-t-2 border-b border-black text-slate-800">' +
+                rowsHtml += '<tr class="bg-slate-100 font-bold border-t-2 border-b border-black text-slate-800">' +
                     '<th style="width: 90px; min-width: 90px;" class="p-1 text-center font-bold text-xs">ວັນທີ</th>' +
                     '<th style="width: 50px; min-width: 50px;" class="p-1 text-center font-bold text-xs">ວັນ</th>' +
                     '<th style="width: 33%;" class="p-1 font-bold text-xs">08:00 - 16:00</th>' +
@@ -1408,7 +1410,7 @@ async function renderScheduleTable(options) {
                     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
                 });
             });
-            tbody.innerHTML += '<tr class="bg-red-50 text-brand-red font-bold"><td colspan="5" class="p-1 text-center text-xs">ວັນພັກ' +
+            rowsHtml += '<tr class="bg-red-50 text-brand-red font-bold"><td colspan="5" class="p-1 text-center text-xs">ວັນພັກ' +
                 (escapedNames.length ? ' ' + escapedNames.join(', ') : '') + ' (' + dStr + ')</td></tr>';
         }
 
@@ -1421,7 +1423,7 @@ async function renderScheduleTable(options) {
         var s3Rows = isWeekendOrHol ? 1 : 2;
         var s3Cols = isWeekendOrHol ? 3 : 2;
 
-        tbody.innerHTML += '<tr class="' + (isWeekendOrHol ? 'bg-slate-50' : 'bg-white') + '">' +
+        rowsHtml += '<tr class="' + (isWeekendOrHol ? 'bg-slate-50' : 'bg-white') + '">' +
             '<td class="font-bold text-center text-xs whitespace-nowrap px-1" style="width: 90px; min-width: 90px;">' + i + '/' + mNum + '/' + year + '</td>' +
             '<td class="font-bold text-center text-xs ' + (isWeekendOrHol ? 'text-brand-red' : '') + '" style="width: 50px; min-width: 50px;">' + dayOfWeek + '</td>' +
             '<td class="p-0">' + renderPixelExcelGrid(dStr, 'shift1', dayData.shift1 || [], s1Rows, s1Cols, isAdmin, sheet.id, (originalDay.shift1 || []).length) + '</td>' +
@@ -1429,6 +1431,9 @@ async function renderScheduleTable(options) {
             '<td class="p-0">' + renderPixelExcelGrid(dStr, 'shift3', dayData.shift3 || [], s3Rows, s3Cols, isAdmin, sheet.id, (originalDay.shift3 || []).length) + '</td>' +
         '</tr>';
     }
+    if (renderId !== window._scheduleRenderId) return;
+    tbody.innerHTML = rowsHtml;
+    if (window.scheduleZoom) window.scheduleZoom.refreshLayout();
 }
 
 // 10. RENDER PIXEL EXCEL GRID
@@ -1473,6 +1478,12 @@ function handleCellDragLeave(event) {
     event.currentTarget.classList.remove('bg-amber-100/90', 'border-amber-500', 'ring-2', 'ring-amber-400');
 }
 
+function markManualScheduleCell(day, shift, index) {
+    if (!day._manual_locks) day._manual_locks = {};
+    if (!day._manual_locks[shift]) day._manual_locks[shift] = {};
+    day._manual_locks[shift][index] = true;
+}
+
 async function handleCellDrop(event, targetDate, targetShift, targetIndex) {
     event.preventDefault();
     event.currentTarget.classList.remove('bg-amber-100/90', 'border-amber-500', 'ring-2', 'ring-amber-400');
@@ -1514,6 +1525,8 @@ async function handleCellDrop(event, targetDate, targetShift, targetIndex) {
 
         srcList[srcIdx] = targetName;
         targetList[targetIndex] = sourceCell.name;
+        markManualScheduleCell(sheet.data[srcDate], srcShift, srcIdx);
+        markManualScheduleCell(sheet.data[targetDate], targetShift, targetIndex);
 
         if (sheet.status === 'PUBLISHED') {
             if (!window.scheduleAuditLogs) window.scheduleAuditLogs = [];
@@ -1720,6 +1733,7 @@ async function applyCellUpdate(sheet, date, shift, index, nameLao) {
     }
 
     sheet.data[date][shift] = list;
+    markManualScheduleCell(sheet.data[date], shift, index);
 
     try {
         localStorage.setItem('ot_schedule_sheets', JSON.stringify(window.scheduleSheets));
@@ -2250,10 +2264,14 @@ function exportToA4PDF() {
     var sheet = getActiveSheet();
     var element = document.getElementById('pdfExportArea');
     if (!element || !sheet) return;
+    if (typeof html2pdf !== 'function') {
+        showToast('ຜິດພາດ', 'ບໍ່ສາມາດໂຫຼດເຄື່ອງມື PDF', 'error');
+        return;
+    }
 
     showToast('ກຳລັງ Export', 'ກຳລັງສ້າງໄຟລ໌ PDF A4...', 'info');
 
-    var parent = element.parentElement;
+    var parent = document.getElementById('scheduleViewport') || element.parentElement;
     var prevScrollTop = parent ? parent.scrollTop : 0;
     var prevScrollLeft = parent ? parent.scrollLeft : 0;
     if (parent) { parent.scrollTop = 0; parent.scrollLeft = 0; }
@@ -2261,10 +2279,13 @@ function exportToA4PDF() {
     var originalClass = element.className;
     var originalStyle = element.getAttribute('style') || '';
 
+    if (window.scheduleZoom) window.scheduleZoom.suspendLayout = true;
     element.classList.remove('mx-auto');
     element.style.margin = '0 !important';
     element.style.marginLeft = '0 !important';
     element.style.boxShadow = 'none';
+    element.style.zoom = '1';
+    element.style.transform = 'none';
 
     var noPrintEls = element.querySelectorAll('.no-print');
     noPrintEls.forEach(function(el) { el.style.display = 'none'; });
@@ -2281,12 +2302,20 @@ function exportToA4PDF() {
     html2pdf().set(opt).from(element).save().then(function() {
         element.className = originalClass;
         element.setAttribute('style', originalStyle);
+        if (window.scheduleZoom) {
+            window.scheduleZoom.suspendLayout = false;
+            window.scheduleZoom.refreshLayout();
+        }
         if (parent) { parent.scrollTop = prevScrollTop; parent.scrollLeft = prevScrollLeft; }
         noPrintEls.forEach(function(el) { el.style.display = ''; });
         showToast('ສຳເລັດ', 'Export PDF A4 ສຳເລັດ!', 'success');
     }).catch(function() {
         element.className = originalClass;
         element.setAttribute('style', originalStyle);
+        if (window.scheduleZoom) {
+            window.scheduleZoom.suspendLayout = false;
+            window.scheduleZoom.refreshLayout();
+        }
         noPrintEls.forEach(function(el) { el.style.display = ''; });
         showToast('ຜິດພາດ', 'Export ບໍ່ສຳເລັດ', 'error');
     });

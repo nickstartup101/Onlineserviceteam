@@ -77,19 +77,21 @@ body {
 @media print {
     .no-print { display: none !important; }
     body { background: white !important; }
-    #pdfExportArea { border: none !important; box-shadow: none !important; }
+    #pdfExportArea { border: none !important; box-shadow: none !important; zoom: 1 !important; transform: none !important; }
 }
 /* ================= ⭐ MOBILE DESKTOP-VIEW WRAPPER ================= */
 #scheduleTableWrapper {
-    overflow-x: auto !important;
-    -webkit-overflow-scrolling: touch !important;
-    padding-bottom: 2rem;
+    min-width: 0;
+    min-height: 0;
+}
+
+#scheduleViewport {
+    -webkit-overflow-scrolling: touch;
 }
 
 #pdfExportArea {
     min-width: 820px !important; /* ລັອກຂະໜາດຕາຕະລາງໃຫ້ຄືໃນຄອມ ບໍ່ໃຫ້ບີບຕົວໜັງສື */
     margin: 0 auto;
-    transition: transform 0.2s ease;
 }
 
 /* ສຳລັບໜ້າຈໍມືຖື (Smartphones) */

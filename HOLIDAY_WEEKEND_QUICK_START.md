@@ -12,4 +12,7 @@ and manually edited schedule shifts are not replaced.
 
 Weekend sync continues to use the next week's shifts on ordinary weekends.
 During schedule rendering, dates marked as holidays are excluded from weekend
-sync to avoid overwriting their existing schedule.
+sync to avoid overwriting their existing schedule. Shifts 2 and 3 use the next
+Monday's staff; shift 1 draws from that Monday's shift 1 pool. Fixed and
+manually edited cells take precedence, so a lock can prevent an exact match.
+New manual cell edits are saved as protected slots in the schedule data.
